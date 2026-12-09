@@ -4,12 +4,75 @@ Python tools that run on the server and produce **one offline HTML report** that
 
 | File | What it does |
 |---|---|
+| `segment_monitor.py` | **Abnormal increases in segments**, for metrics you define (count, rate, sum, mean), over calendar periods (z-score), rolling day windows and peers (Fisher, rank test), **as of any date**. Each alarm says whether it is broad or driven by a few entities (clients, sellers, …). |
 | `monitor.py` | **One function, `run_monitor(CONFIG)`, for both kinds** below. Write `CONFIG` with the [Monitor Config Builder](../../html/monitor-config-builder/). |
 | `change_monitor.py` | Category columns (status, source, product, …): **counts and shares** by day, week and month. |
 | `risk_ratio_monitor.py` | A default ratio (e.g. fpd30) by segment, **by loans and by distinct clients**, by week and month. Adds a drill-down, top clients and an Explore tab. |
 | `send_report_email.py` | Emails either report: a summary table in the body, and the report zipped as an attachment. |
 
 **On the server**, copy these files next to `sachGiaoKhoa.py`. Each file stands alone: it imports only standard Python, pandas, numpy, PySpark and `sachGiaoKhoa`, so there is nothing else to install or copy. Spark, `replace_sql_var` and `date_fm` come from `sachGiaoKhoa` unless you pass them in.
+
+## segment_monitor.py: abnormal increases, any metric, any timeframe
+
+```python
+from segment_monitor import run_segment_monitor
+CONFIG = {
+    'title':      'Fraud watch',
+    'out_path':   '/dbfs/FileStore/segment_monitor.html',
+    'data':       'select * from your_schema.your_txn_table',   # SQL or a Spark DataFrame, one row per transaction / loan
+    'date_col':   'txn_date',
+    'as_of':      None,                       # 'YYYY-MM-DD' = run as if today were that day; None = today
+    'segments':   ['channel', 'region', ['seller_group', 'region']],   # a list inside = a combination
+    'entities':   ['client_id', 'seller_id'], # checked for concentration
+    'amount_col': 'txn_amount',               # optional, for the "or amount above" volume gate
+    'metrics': [
+        {'name': 'susp',   'type': 'rate',  'flag': 'f_suspicious', 'units': ['rows', 'client_id']},
+        {'name': 'fpd30',  'type': 'rate',  'flag': 'f_pd30', 'base': 'f_pd30_obs', 'min_mature': 0.8},
+        {'name': 'volume', 'type': 'count'},
+        {'name': 'amount', 'type': 'sum',   'col': 'txn_amount'},
+    ],
+    'timeframes': [
+        {'type': 'calendar', 'gran': 'weekly'},                       # z-score on the segment's own history
+        {'type': 'rolling',  'recent_days': 7, 'base_days': [8, 35]}, # Fisher (rank test for sum / mean)
+        {'type': 'peers',    'recent_days': 7},                       # Fisher: the value vs the rest of its column
+    ],
+    'settings': {'z': 2.0, 'q': 0.05},       # optional: only what you change
+}
+run_segment_monitor(CONFIG, dry_run=True)    # print the windows, plan and SQL, run nothing
+r = run_segment_monitor(CONFIG)              # r['alarms'] DataFrame, r['scored'] every test, the HTML report
+```
+
+**Only increases are flagged.** Every segment value × metric × unit × timeframe is one test.
+
+| Metric `type` | Keys | Calendar (z) | Rolling | Peers |
+|---|---|---|---|---|
+| `count` | `where` (optional SQL filter), `units` | volume and **share of its column** | Fisher on the share of its column, recent vs base | – |
+| `rate` | `flag` (0/1 column or SQL condition), `base` (optional: the denominator; none = all rows), `where`, `units`, `min_mature` | flag / base per period | Fisher: flagged / not flagged, recent vs base | Fisher vs the rest of its column (rows only) |
+| `sum`, `mean` | `col`, `where` | total / average per period | one-sided rank test on daily totals / averages | – |
+
+- **`units`**: `'rows'` and/or a column name, which counts **distinct** values instead (e.g. `client_id`: a client counts once per period or window).
+- **`min_mature`** (rate): a period or window is used only when at least this share of rows is in the base (e.g. observable for fpd30). Calendar keeps the matured periods; a rolling window that isn't mature is skipped with a printed note.
+- **Timeframes:** `calendar` scores the last `recent` complete periods (default 3) against up to `history` before them (daily 60, weekly 26, monthly 12). `rolling` days count back from `as_of` (day 1 = `as_of`): `recent_days: 7, base_days: [8, 35]` = the last 7 days against the 28 days before. `peers` uses the same recent window, against the rest of the segment column.
+- **`as_of`:** only data up to that day is read. The period containing it counts only if `as_of` is its last day.
+- **Alarm:** calendar z > `z` (2) with at least `min_base` (6) usable baseline periods; Fisher q ≤ `q` (0.05, Benjamini–Hochberg per metric × unit × timeframe) **and** odds ratio ≥ `or_min` (1.5) **and** at least `min_flag` (3) flagged; rank test q ≤ `q`. Every test needs the volume gate: `n ≥ min_n` (4) or amount > `min_amt` (off by default).
+
+**Concentration: Broad or Driven by few.** For each alarm and each entity column:
+1. Each entity's **excess** = its recent count (flagged, rows or amount) minus what was expected from its own base (scaled to the recent exposure). For peers, expected = the peer rate × its recent base.
+2. The smallest group of top entities (≤ `conc_max`, 4) holding ≥ `conc_share` (50%) of the segment's excess is **removed in Spark** and the same test is run again. This is exact, distinct clients included.
+3. If it no longer fires, the alarm is **Driven by few** (the entity column needing the fewest entities is named). Otherwise **Broad**: either no small group holds half of the excess, or it still fires without them. The report shows both cases, e.g. a seller holding 75% of the excess while the segment still fires without it.
+
+**The report** (offline, plain): what was tested, counts of broad and driven-by-few alarms, filters (timeframe, metric, label, search) and the alarms, strongest first. Click one for:
+- the evidence: value vs baseline, z, or the 2×2 table with p, q and odds ratio;
+- the verdict;
+- the history chart with **"Without top …"** lines;
+- per entity column, who holds the excess;
+- the drill-down by the other segment columns.
+
+**Settings** (`DEFAULTS`): `history`, `recent`, `z`, `q`, `or_min`, `min_n`, `min_amt`, `min_flag`, `min_base`, `conc_share`, `conc_max`, `conc_list` (entities listed, 10), `drill`, `drill_top` (6), `max_alarms` (300, strongest analysed for concentration and drill-down), `mask_entities` (hash the ids in the report), `tz`.
+
+**Spark work:** one pass per timeframe for every segment and metric together (segments unpivoted), one daily pass for rank tests, then for the alarmed values only: one pass per entity column × timeframe, one "without" pass per timeframe, and one drill-down pass per timeframe. A failure in the first passes stops the run with one `FAILED at step i/n` line; with `stop_on_error=False`, a failed concentration or drill-down step is skipped and listed in the report.
+
+It stands alone like the others (standard Python, pandas, numpy, PySpark, `sachGiaoKhoa`), and still works when pasted into a notebook after `from pyspark.sql.functions import *`.
 
 ## monitor.py: one function for both
 
@@ -150,6 +213,7 @@ send_report(r, to=['team@company.com'], smtp_host='smtp.company.com', smtp_user=
 ## Tests
 
 ```bash
+python python/monitoring/tests/test_segment_monitor.py      # 42 checks; needs pyspark + java (planted cases on a local Spark)
 python python/monitoring/tests/test_monitor.py              # 9 checks + both suites below again, through run_monitor
 python python/monitoring/tests/test_change_monitor.py       # 35 checks, fake Spark
 python python/monitoring/tests/test_risk_ratio_monitor.py   # 61 checks; Part B needs pyspark + java
@@ -158,6 +222,17 @@ python python/monitoring/tests/test_send_report_email.py    # 20 checks, fake SM
 
 They also pass on Python 3.9, pandas 1.5 and PySpark 3.5.
 
+- **segment_monitor.py:** fake transactions with planted cases, as of 31 Oct 2026:
+  - a broad rise (south);
+  - one seller (S_BAD) behind web | central;
+  - one client (C_777) behind product c's weekly share;
+  - a drop that must not fire;
+  - a 1-row segment that must not fire;
+  - an amount spike (rank test);
+  - an August spike that fires only as of 26 Aug;
+  - fpd30 not yet observable.
+
+  Also: the 2×2 tables, z and "without" z equal plain pandas; Fisher, the rank test and BH equal scipy; config errors; a bad SQL stop; skipped steps; the file pasted after the star import; the report in Chrome at 1280 and 360px.
 - **monitor.py:** config checks; the same report as `change_monitor.py` and `risk_ratio_monitor.py`, byte for byte; then both older suites run again with their module swapped for `monitor.py`, every run going through `run_monitor(CONFIG)`.
 
 - **change_monitor** is tested with a fake Spark: planted spikes, drops and NEW values, the incomplete-period cut, a stop at the first failed query, `stop_on_error=False`, bad input and settings.

@@ -2,7 +2,7 @@
 
 How we work on the monitors, why they exist (in the user's words), where things are in the code, and what changed. Read this first, then `README.md`, then only the code the request touches. If this file and the code disagree, the code wins: fix this file.
 
-Covers `monitor.py`, the older `change_monitor.py` / `risk_ratio_monitor.py`, `send_report_email.py`, and the page `html/monitor-config-builder/`.
+Covers `segment_monitor.py`, `monitor.py`, the older `change_monitor.py` / `risk_ratio_monitor.py`, `send_report_email.py`, and the page `html/monitor-config-builder/`.
 
 ## How we work
 
@@ -32,6 +32,18 @@ Judge every change against this:
 3. for a sudden increase, show what drives it;
 4. help decide whether the alarm is enough to dive in deeper.
 
+## Code map: `segment_monitor.py`
+
+| Part | What's there |
+|---|---|
+| `DEFAULTS`, `CONFIG_KEYS`, `EXAMPLE_CONFIG`, `check_config` | Settings and the CONFIG checks (every problem before any work). |
+| Dates | `complete_periods` (the `as_of` rule), `period_start`, `_windows` (rolling / peers, day 1 = `as_of`). |
+| Statistics | `fisher_greater`, `odds_ratio`, `bh_qvalues`, `mannwhitney_greater`, `z_of_p`: copied from `html/fisher/src/engine.py`, tested against scipy. |
+| Spark | `_wide` (one row per input row: day, components per metric `_f/_b/_w/_x/_a`, segment values `_s{k}`, entities `_e_*`), `_long` (unpivot segments), `spark_main`, `spark_daily`, `spark_entities`, `spark_without` (left-anti join on the excluded entity values), `spark_drill`. |
+| Scoring | `calendar_periods` (maturity), `score_calendar` (z, value and share), `score_window` (Fisher), `score_rank`, `_finish_window` (q, fires, strength), `_column_totals`, `window_table` and `_z_at` (the re-tests without entities). |
+| Concentration | `entity_excess`, `pick_few`; labels are set in `run_segment_monitor`. |
+| Report | `_HTML` (plain, offline), `render_html`; data at `__DATA__`. |
+
 ## Code map: `monitor.py`
 
 | Part | What's there |
@@ -47,6 +59,22 @@ Judge every change against this:
 The handover doc for the ratio monitor's details (settings, Spark steps, what the report shows) is the Tiger Tools project doc `claude/risk-ratio-monitor.md`.
 
 ## Change log
+
+### 9 Dec 2026: segment_monitor.py, built from the needs
+
+**The user's words:** "Well, think of this, both risk and count monitor using basically same datasource. Any option to have a tool that can use same principle for multiple slightly different purposes?" Then: "I mean, don't start with what we already have, the 2 py file. But start with the needs, and how we can have a py and a config to meet that. My needs is to spot abnormal increasing in segment, in some timeframe, and could be use metrics predefined, and base on statistical tools, like z score, fisher"
+
+**Questions and answers:**
+1. Timeframes: calendar periods (z-score), rolling day windows (Fisher), or both? Direction: increases only, or drops too? Scope: live only, or backtest too? Answer: "Both. Increase only. 3: can I pick the time, like maybe I want to see what happen 2 months ago. And, one more things, what if things happening concentrated in one or few entities?"
+2. Concentration entities: "Well not just client but a chosen or all entities to check concentration". Asked whether "all" means every entity column declared in the config (recommended) or every column in the data; one as-of date per run or a date range; and whether to keep alarms driven by few entities, labelled with the without-them result (recommended), or hide them. Answer: "Picking one per run first. Recommened ok"
+3. Plan: new self-contained `segment_monitor.py` / `run_segment_monitor`; "driven by few" = ≤ 4 entities holding ≥ 50% of the excess and the test no longer firing without them (recommended), or 90%? Answer: "Recommendations ok"
+
+**What was built:** `python/monitoring/segment_monitor.py` and `tests/test_segment_monitor.py` (42 checks). Config Builder support is not done yet (planned after the engine works on real data).
+
+**Findings while testing:**
+- A segment can hold a seller with most of its excess and still be **Broad**: web contains south's broad rise, so it still fires without S_BAD. The report shows both facts.
+- Count metrics alarm on **share** as well as volume, so a drop in one value (central halving) lifts the shares of the others. These alarms are real but are knock-on effects. Combinations also repeat the effect of a planted segment.
+
 
 ### 9 Dec 2026: one `run_monitor(CONFIG)` and the Monitor Config Builder
 

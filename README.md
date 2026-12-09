@@ -5,6 +5,7 @@ Work tools for the BNPL / risk datamart. These are SQL pipelines run by `raya.py
 | Tool | Kind | Where it runs | What it's for |
 |---|---|---|---|
 | [`python/sql_pipeline/rerun_table.py`](python/sql_pipeline/) | Python function | Server, next to `sachGiaoKhoa.py` | Re-run one table and everything upstream of it, stopping at the first failure with the exact step and line |
+| [`python/monitoring/segment_monitor.py`](python/monitoring/) | Python function | Server, next to `sachGiaoKhoa.py` | Spot abnormal increases in segments for metrics you define, over calendar, rolling and peer timeframes (z-score, Fisher, rank test), as of any date, and say whether each alarm is broad or driven by a few clients / sellers |
 | [`python/monitoring/monitor.py`](python/monitoring/) | Python function | Server, next to `sachGiaoKhoa.py` | One `run_monitor(CONFIG)` for both monitors below (`kind: 'count'` or `'ratio'`), same reports |
 | [`python/monitoring/change_monitor.py`](python/monitoring/) | Python function | Server, next to `sachGiaoKhoa.py` | Flag recent spikes and drops in category counts and shares (daily, weekly, monthly) as one offline HTML report |
 | [`python/monitoring/risk_ratio_monitor.py`](python/monitoring/) | Python function | Server, next to `sachGiaoKhoa.py` | Flag recent changes in a default ratio (e.g. fpd30) by segment, by loans and by clients, with drill-down, top clients and an Explore tab |

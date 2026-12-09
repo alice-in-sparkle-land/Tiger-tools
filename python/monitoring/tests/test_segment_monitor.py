@@ -1,0 +1,296 @@
+"""Tests for segment_monitor on a local Spark (needs pyspark + java), with planted cases.
+
+Run:  python python/monitoring/tests/test_segment_monitor.py
+
+Fake transactions, 1 Jun - 31 Oct 2026, about 600 a day. Planted (as of 31 Oct 2026):
+  broad      region = south: suspicious rate x4 in the last 7 days, spread over many clients and sellers
+  few-seller channel = web: seller S_BAD adds flagged transactions in the last 7 days
+  few-client product = c: client C_777 adds 300 transactions in the week of 19 Oct (last complete week)
+  drop       region = central: volume halves in the last week          -> must NOT fire (increases only)
+  thin       channel = kiosk: 1 flagged transaction in the last 7 days  -> must NOT fire (volume gate)
+  amount     channel = app: daily amount x3 in the last 7 days          -> rank test
+  old spike  region = north: suspicious rate x5 on 20-26 Aug            -> fires only as of 26 Aug
+  immature   fpd30 observable only for loans older than 30 days
+"""
+import os, sys, re, json, tempfile
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.dirname(HERE))
+import numpy as np
+import pandas as pd
+import segment_monitor as sm
+
+R = []
+def ok(name, cond, extra=''):
+    R.append(('PASS' if cond else 'FAIL', name, extra))
+
+def raises(fn, text):
+    try:
+        fn()
+    except Exception as e:
+        return text in str(e)
+    return False
+
+TMP = tempfile.mkdtemp(prefix='segment_monitor_test_')
+AS_OF = '2026-10-31'
+
+# ---------------------------------------------------------------- data
+def make_data(seed=7):
+    rng = np.random.default_rng(seed)
+    days = pd.date_range('2026-06-01', AS_OF)
+    asof = pd.Timestamp(AS_OF)
+    rows = []
+    for d in days:
+        n = rng.poisson(600)
+        recent7 = d > asof - pd.Timedelta(days=7)
+        lastwk = pd.Timestamp('2026-10-19') <= d <= pd.Timestamp('2026-10-25')
+        ch = rng.choice(['app', 'web', 'partner'], n, p=[.55, .3, .15])
+        rg = rng.choice(['north', 'south', 'central'], n, p=[.4, .35, .25])
+        if lastwk:                                           # central volume halves in the last complete week
+            keep = (rg != 'central') | (rng.random(n) < .5)
+            ch, rg, n = ch[keep], rg[keep], keep.sum()
+        pr = rng.choice(['a', 'b', 'c'], n, p=[.5, .3, .2])
+        cl = rng.integers(1, 20000, n).astype(str)
+        se = np.char.add('S', rng.integers(1, 400, n).astype(str))
+        ps = np.full(n, .02)
+        ps[(rg == 'south') & recent7] = .08
+        ps[(rg == 'north') & (pd.Timestamp('2026-08-20') <= d <= pd.Timestamp('2026-08-26'))] = .10
+        amt = rng.lognormal(15, .5, n)
+        amt[(ch == 'app') & recent7] *= 3
+        df = pd.DataFrame({'txn_date': d.date(), 'channel': ch, 'region': rg, 'product': pr, 'client_id': cl,
+                           'seller_id': se, 'f_susp': (rng.random(n) < ps).astype(int), 'amount': amt,
+                           'f_pd30': (rng.random(n) < .04).astype(int),
+                           'f_pd30_obs': int(d <= asof - pd.Timedelta(days=30))})
+        rows.append(df)
+        if recent7:                                          # S_BAD in web: 12 flagged a day
+            rows.append(pd.DataFrame({'txn_date': d.date(), 'channel': 'web', 'region': rng.choice(['north', 'central'], 12),
+                                      'product': 'a', 'client_id': rng.integers(1, 20000, 12).astype(str),
+                                      'seller_id': 'S_BAD', 'f_susp': 1, 'amount': rng.lognormal(15, .5, 12),
+                                      'f_pd30': 0, 'f_pd30_obs': 0}))
+        if lastwk:                                           # C_777 in product c: 300 in the week
+            k = 43 if d < pd.Timestamp('2026-10-25') else 42
+            rows.append(pd.DataFrame({'txn_date': d.date(), 'channel': 'app', 'region': 'north', 'product': 'c',
+                                      'client_id': 'C_777', 'seller_id': rng.choice(['S1', 'S2'], k), 'f_susp': 0,
+                                      'amount': rng.lognormal(15, .5, k), 'f_pd30': 0, 'f_pd30_obs': 1}))
+        if d == asof:                                        # kiosk: one flagged transaction
+            rows.append(pd.DataFrame({'txn_date': [d.date()], 'channel': ['kiosk'], 'region': ['south'], 'product': ['a'],
+                                      'client_id': ['K1'], 'seller_id': ['S9'], 'f_susp': [1], 'amount': [1e6],
+                                      'f_pd30': [0], 'f_pd30_obs': [0]}))
+    return pd.concat(rows, ignore_index=True)
+
+DF = make_data()
+
+CONFIG = {
+    'title': 'Test segment monitor',
+    'out_path': os.path.join(TMP, 'report.html'),
+    'data': 'select * from txn_test',
+    'date_col': 'txn_date',
+    'as_of': AS_OF,
+    'segments': ['channel', 'region', 'product', ['channel', 'region']],
+    'entities': ['client_id', 'seller_id'],
+    'amount_col': 'amount',
+    'metrics': [
+        {'name': 'susp', 'type': 'rate', 'flag': 'f_susp', 'units': ['rows', 'client_id']},
+        {'name': 'volume', 'type': 'count'},
+        {'name': 'amount', 'type': 'sum', 'col': 'amount'},
+        {'name': 'fpd30', 'type': 'rate', 'flag': 'f_pd30', 'base': 'f_pd30_obs', 'min_mature': 0.8},
+    ],
+    'timeframes': [
+        {'type': 'calendar', 'gran': 'weekly'},
+        {'type': 'rolling', 'recent_days': 7, 'base_days': [8, 35]},
+        {'type': 'peers', 'recent_days': 7},
+    ],
+}
+
+# ---------------------------------------------------------------- config checks (no Spark)
+def bad(**kw):
+    c = dict(CONFIG); c.update(kw); return lambda: sm.check_config(c)
+ok('config: unknown key', raises(bad(foo=1), 'Unknown CONFIG key(s): foo'))
+ok('config: unknown setting', raises(bad(settings={'zz': 1}), 'Unknown setting(s): zz'))
+ok('config: metric type', raises(bad(metrics=[{'name': 'x', 'type': 'avg'}]), "type must be one of count, rate, sum, mean"))
+ok('config: rate needs flag', raises(bad(metrics=[{'name': 'x', 'type': 'rate'}]), "needs 'flag'"))
+ok('config: rolling base_days after recent', raises(bad(timeframes=[{'type': 'rolling', 'recent_days': 7, 'base_days': [5, 20]}]),
+                                                     'recent_days < from <= to'))
+ok('config: min_amt needs amount_col', raises(bad(amount_col=None, settings={'min_amt': 5}), "needs CONFIG['amount_col']"))
+ok('config: segment twice', raises(bad(segments=['channel', 'channel']), 'appear twice'))
+
+# ---------------------------------------------------------------- dates
+ok('periods: as of Sat 31 Oct, the last complete week is 19-25 Oct',
+   sm.complete_periods(pd.Timestamp(AS_OF), 'weekly', 2) == [pd.Timestamp('2026-10-12'), pd.Timestamp('2026-10-19')])
+ok('periods: as of Sun 1 Nov, the week of 26 Oct counts',
+   sm.complete_periods(pd.Timestamp('2026-11-01'), 'weekly', 1) == [pd.Timestamp('2026-10-26')])
+ok('periods: as of 31 Oct (last day), October counts', sm.complete_periods(pd.Timestamp(AS_OF), 'monthly', 1) == [pd.Timestamp('2026-10-01')])
+
+# ---------------------------------------------------------------- statistics vs scipy
+try:
+    from scipy import stats as ss
+    tabs = [(12, 5, 3, 40), (0, 10, 5, 5), (30, 970, 10, 990), (5, 0, 0, 5), (200, 4800, 150, 4850)]
+    pf = sm.fisher_greater(*[np.array(c) for c in zip(*tabs)])
+    ok('stats: Fisher one-sided = scipy', np.allclose(pf, [ss.fisher_exact([[a, b], [c, d]], alternative='greater')[1] for a, b, c, d in tabs], rtol=1e-9))
+    rng = np.random.default_rng(1)
+    x, y = rng.normal(1, 1, 7), rng.normal(0, 1, 28)
+    xt, yt = np.round(rng.normal(1, 1, 14), 1), np.round(rng.normal(0, 1, 40), 1)      # ties -> approximation
+    ok('stats: rank test = scipy (exact up to 40 days without ties, else the normal approximation)',
+       abs(sm.mannwhitney_greater(x, y) - ss.mannwhitneyu(x, y, alternative='greater', method='exact').pvalue) < 1e-12 and
+       abs(sm.mannwhitney_greater(xt, yt) - ss.mannwhitneyu(xt, yt, alternative='greater', method='asymptotic').pvalue) < 1e-9)
+    ps = rng.random(50)
+    ok('stats: BH q = scipy', np.allclose(sm.bh_qvalues(ps), ss.false_discovery_control(ps)))
+    ok('stats: z of p', abs(sm.z_of_p(0.025) - 1.959964) < 1e-5)
+except ImportError:
+    R.append(('SKIP', 'stats vs scipy', 'scipy not installed'))
+
+# ---------------------------------------------------------------- Spark runs
+try:
+    from pyspark.sql import SparkSession
+except ImportError:
+    R.append(('SKIP', 'Spark runs', 'pyspark not installed'))
+    SparkSession = None
+
+if SparkSession is not None:
+    spark = SparkSession.builder.master('local[2]').config('spark.ui.enabled', 'false') \
+        .config('spark.sql.shuffle.partitions', '4').getOrCreate()
+    spark.sparkContext.setLogLevel('ERROR')
+    spark.createDataFrame(DF).createOrReplaceTempView('txn_test')
+
+    buf = []
+    r = sm.run_segment_monitor(CONFIG, spark=spark, dry_run=True, log=buf.append)
+    out = '\n'.join(buf)
+    ok('dry run: plan and windows printed, nothing written',
+       r['ok'] and 'recent 2026-10-25..2026-10-31 vs base 2026-09-27..2026-10-24' in out and 'select * from txn_test' in out
+       and not os.path.exists(CONFIG['out_path']), out[-600:])
+
+    buf = []
+    r = sm.run_segment_monitor(CONFIG, spark=spark, log=buf.append)
+    LOG = '\n'.join(buf)
+    ok('run: ok, report written', r['ok'] and os.path.exists(CONFIG['out_path']), r.get('error'))
+    al = r['alarms']
+    find = lambda **kw: al[np.logical_and.reduce([al[k] == v for k, v in kw.items()])] if len(al) else al
+
+    s7 = find(timeframe='7d vs 8-35d', metric='susp', unit='rows', segment='region', value_of_segment='south')
+    ok('broad: south suspicious rate fires on 7 vs 8-35 days, labelled Broad',
+       len(s7) == 1 and s7['label'].iloc[0] == 'broad', s7[['label', 'q', 'or']].to_dict('records') if len(s7) else list(al['akey'][:15]))
+    sp = find(timeframe='peers 7d', metric='susp', segment='region', value_of_segment='south')
+    ok('broad: south also fires against its peers (north, central)', len(sp) == 1 and sp['label'].iloc[0] == 'broad')
+    wc = find(timeframe='7d vs 8-35d', metric='susp', unit='rows', segment='channel+region', value_of_segment='web | central')
+    ok('few: web | central suspicious rate fires, driven by seller S_BAD',
+       len(wc) == 1 and wc['label'].iloc[0] == 'few' and wc['driven_by'].iloc[0] == 'seller_id' and wc['entities'].iloc[0] == 'S_BAD',
+       wc[['label', 'driven_by', 'entities']].to_dict('records') if len(wc) else '')
+    w7 = find(timeframe='7d vs 8-35d', metric='susp', unit='rows', segment='channel', value_of_segment='web')
+    ok('broad + few inside: web fires, S_BAD holds most of its excess, but web (with south x4) still fires without S_BAD',
+       len(w7) == 1 and w7['label'].iloc[0] == 'broad', w7[['label', 'entities']].to_dict('records') if len(w7) else '')
+    pc = find(timeframe='weekly', metric='volume', unit='rows', segment='product', value_of_segment='c')
+    ok('few: product c volume fires in the week of 19 Oct, driven by client C_777',
+       len(pc) >= 1 and pc['period'].iloc[0] == 'wk 2026-10-19' and pc['label'].iloc[0] == 'few'
+       and pc['entities'].iloc[0] == 'C_777', pc[['period', 'stat', 'z', 'label', 'entities']].to_dict('records') if len(pc) else '')
+    ok('increase only: central (volume halved) never fires', find(segment='region', value_of_segment='central', metric='volume').empty)
+    ok('volume gate: kiosk (1 transaction) never fires', find(value_of_segment='kiosk').empty)
+    am = find(timeframe='7d vs 8-35d', metric='amount', segment='channel', value_of_segment='app')
+    ok('rank test: app daily amount x3 fires', len(am) == 1 and am['test'].iloc[0] == 'rank')
+    no = find(segment='region', value_of_segment='north', metric='susp')
+    ok('as of 31 Oct: the August north spike is out of every window (north only alarms through S_BAD)',
+       len(no) and (no['label'] == 'few').all() and (no['entities'] == 'S_BAD').all(), no[['timeframe', 'label', 'entities']].to_dict('records'))
+    ok('immature: fpd30 rolling not tested (recent window not observable)', 'fpd30 / 7d vs 8-35d: recent window not mature' in LOG)
+    sc = r['scored']
+    fp = sc[(sc['metric'] == 'fpd30') & (sc['timeframe'] == 'weekly')]
+    ok('immature: fpd30 weekly scores only matured weeks (latest scored is before October)',
+       len(fp) and pd.to_datetime(fp['period']).max() < pd.Timestamp('2026-10-01'), fp['period'].max() if len(fp) else '')
+    ok('distinct clients: south also fires by client_id', len(find(metric='susp', unit='client_id', segment='region', value_of_segment='south')) >= 1)
+
+    # numbers = plain pandas
+    D = DF.copy(); D['txn_date'] = pd.to_datetime(D['txn_date'])
+    asof = pd.Timestamp(AS_OF)
+    rec = D[(D.txn_date > asof - pd.Timedelta(days=7))]
+    base = D[(D.txn_date >= asof - pd.Timedelta(days=34)) & (D.txn_date <= asof - pd.Timedelta(days=7))]
+    a_, n_ = rec[rec.region == 'south'].f_susp.sum(), (rec.region == 'south').sum()
+    c_, m_ = base[base.region == 'south'].f_susp.sum(), (base.region == 'south').sum()
+    row = s7.iloc[0] if len(s7) else None
+    ok('pandas: south 2x2 table and p are exactly the plain-pandas ones',
+       row is not None and (row['a'], row['b'], row['c'], row['d']) == (a_, n_ - a_, c_, m_ - c_)
+       and abs(row['p'] - sm.fisher_greater([a_], [n_ - a_], [c_], [m_ - c_])[0]) < 1e-12,
+       (row[['a', 'b', 'c', 'd']].tolist() if row is not None else None, (a_, n_ - a_, c_, m_ - c_)))
+    D['w'] = D.txn_date - pd.to_timedelta(D.txn_date.dt.weekday, 'D')
+    per = sm.complete_periods(asof, 'weekly', 29)
+    tot = D.groupby('w').size().reindex(per).fillna(0)
+    c = D[D['product'] == 'c'].groupby('w').size().reindex(per).fillna(0)
+    c7 = D[(D['product'] == 'c') & (D.client_id == 'C_777')].groupby('w').size().reindex(per).fillna(0)
+    def zlast3(v):
+        b = v.iloc[:-3][c.iloc[:-3] >= 4]
+        return (v.iloc[-1] - b.mean()) / b.std()          # 19 Oct = the last complete week (lag 1)
+    z = zlast3(c / tot)
+    z2 = zlast3((c - c7) / (tot - c7))
+    pcz = pc[pc['stat'] == 'share']
+    ok('pandas: product c weekly share z is the plain-pandas z', len(pcz) and abs(pcz['z'].iloc[0] - z) < 1e-9, (pcz['z'].tolist(), z))
+    H = open(CONFIG['out_path'], encoding='utf-8').read()
+    P = json.loads(re.search(r'const D = (\{.*?\});\nconst M', H, re.S).group(1))
+    pa = [a for a in P['alarms'] if a['akey'] == pc['akey'].iloc[0]][0]
+    ok('pandas: without C_777 the z is the plain-pandas z, and below the threshold',
+       abs(pa['conc']['client_id']['without']['z'] - round(z2, 2)) < 0.006 and z2 < 2, (pa['conc']['client_id'].get('without'), z2))
+    bw = [a for a in P['alarms'] if a['akey'] == w7['akey'].iloc[0]][0] if len(w7) else None
+    ok('report: web shows S_BAD as the top seller with most of the excess, and "still an alarm" without it',
+       bw is not None and bw['conc']['seller_id']['top'][0]['id'] == 'S_BAD' and bw['conc']['seller_id']['top'][0]['share'] > 0.5
+       and bw['conc']['seller_id']['without']['fires'] is True)
+    ok('report: drill-down inside an alarm (south split by channel and product)',
+       any(a['seg'] == 'region' and a['val'] == 'south' and a['drill'] and 'channel' in a['drill'] for a in P['alarms']))
+    ok('report: offline (no http/https, no fetch)', not re.search(r'(src|href)=["\']https?:', H) and 'fetch(' not in H)
+
+    # as of 2 months ago
+    c2 = dict(CONFIG, as_of='2026-08-26', out_path=os.path.join(TMP, 'aug.html'))
+    r2 = sm.run_segment_monitor(c2, spark=spark, log=lambda *a: None)
+    a2 = r2['alarms']
+    ok('as of 26 Aug: the north spike fires, nothing planted later does',
+       r2['ok'] and ((a2['segment'] == 'region') & (a2['value_of_segment'] == 'north') & (a2['metric'] == 'susp')).any()
+       and not (a2['entities'] == 'S_BAD').any() and not ((a2['value_of_segment'] == 'south') & (a2['metric'] == 'susp') & (a2['timeframe'] == '7d vs 8-35d')).any())
+
+    # failures
+    buf = []
+    rb = sm.run_segment_monitor(dict(CONFIG, data='select * from txn_test where no_such_col = 1', out_path=os.path.join(TMP, 'bad.html')),
+                                spark=spark, log=buf.append)
+    ok('failure: bad data SQL stops with one FAILED line', not rb['ok'] and any(l.startswith('FAILED at step 1/') for l in '\n'.join(buf).splitlines()))
+    orig = sm.spark_drill
+    sm.spark_drill = lambda *a, **k: (_ for _ in ()).throw(RuntimeError('boom'))
+    rs = sm.run_segment_monitor(dict(CONFIG, out_path=os.path.join(TMP, 'skip.html')), spark=spark, stop_on_error=False, log=lambda *a: None)
+    sm.spark_drill = orig
+    ok('failure: stop_on_error=False skips the drill-down and still writes the report',
+       rs['ok'] and len(rs['failed']) == 3 and 'boom' in rs['failed'][0])
+
+    # star import
+    ns = {'__name__': 'pasted'}                          # as if the whole file were pasted into a notebook cell
+    exec('from pyspark.sql.functions import *', ns)
+    exec(open(sm.__file__, encoding='utf-8').read(), ns)
+    rp = ns['run_segment_monitor'](dict(CONFIG, out_path=os.path.join(TMP, 'pasted.html')), spark=spark, log=lambda *a: None)
+    ok('star import: the file pasted after `from pyspark.sql.functions import *` gives the same alarms',
+       rp['ok'] and rp['alarms'].drop(columns=['akey']).equals(al.drop(columns=['akey'])))
+
+    # browser
+    try:
+        from playwright.sync_api import sync_playwright
+        with sync_playwright() as p:
+            b = p.chromium.launch()
+            for w in (1280, 360):
+                pg = b.new_page(viewport={'width': w, 'height': 900}); errs = []
+                pg.on('pageerror', lambda e: errs.append(str(e)))
+                pg.goto('file://' + CONFIG['out_path']); pg.wait_for_timeout(200)
+                n_cards = pg.locator('.al').count()
+                pg.select_option('#fL', 'few'); pg.wait_for_timeout(50)
+                n_few = pg.locator('.al').count()
+                pg.locator('.al').filter(has_text='product = c').first.click(); pg.wait_for_timeout(150)
+                body = pg.inner_text('#mB')
+                has_alt = pg.locator('#alt button').count() >= 2
+                if has_alt:
+                    pg.click('#alt button[data-e=client_id]'); pg.wait_for_timeout(80)
+                ok(f'browser {w}px: list, filter, panel with verdict, entities, history and the without line',
+                   n_cards == len(al) and n_few == (al['label'] == 'few').sum() and 'Driven by few: client_id C_777' in body
+                   and has_alt and pg.locator('.ch path.alt').count() == 1 and not errs, (n_cards, n_few, int((al['label'] == 'few').sum()), has_alt, pg.locator('.ch path.alt').count(), errs[:2]))
+                ok(f'browser {w}px: no sideways scroll', not pg.evaluate('document.documentElement.scrollWidth > window.innerWidth'))
+                pg.screenshot(path=os.path.join(TMP, f'panel_{w}.png'), full_page=True)
+                pg.keyboard.press('Escape'); pg.select_option('#fL', '')
+                pg.screenshot(path=os.path.join(TMP, f'list_{w}.png'), full_page=False)
+            b.close()
+    except ImportError:
+        R.append(('SKIP', 'browser checks', 'playwright not installed'))
+
+fails = sum(1 for s, *_ in R if s == 'FAIL')
+for s, n, e in R:
+    print(f"{s}  {n}" + (f"\n      {e}" if s == 'FAIL' and e != '' else ''))
+print(f"{len(R)} checks {fails} failures")
+print(f"(files in {TMP})")
+sys.exit(1 if fails else 0)
