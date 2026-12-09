@@ -60,6 +60,19 @@ The handover doc for the ratio monitor's details (settings, Spark steps, what th
 
 ## Change log
 
+### 9 Dec 2026: segment_monitor report, checked on the phone
+
+**The user's words:** "Okay, I'm checking the example, and first with this example, when I click between the tab or without top seller, it's show the same line, and why the share is greater than 100%." Then: "No, it's not. The scrolling problem is the same." and "I see the blue dot line is the one without the top seller."
+
+**Questions and answers:** asked whether to (1) open the chart on the newest periods with the values before / without at the alarm week, (2) show the share of the gross rise (never above 100%) and (3) count an entity toward "few" only with at least 2 recent events. Answer: "Okay with the recommendation, but for example, with the previous example, the screenshot, if I'm seeing the week from the end of July until mid of August has a peak right there, and I want to see what are the main driven of that period. It is possible." Asked how to pick (tap a week, a second tap for a range), what to show (who holds the rise and the sub-segments for those weeks, descriptive, no verdict) and the size (top 10 entities per week): "Yeah, on a recommendation, please." While testing, the gross rise turned out wrong for clients (C_777 held 59% of product c's net rise but only 28% of the gross, because one-off clients all count as "rise"). Asked to go back to the net rise and explain > 100% in words: "Okay, go with 1."
+
+**What was built:**
+- The chart opens on the newest periods. The "without" line is drawn only over the scored periods, with a caption "wk …: x → y without …" and a note when the earlier history is unchanged.
+- The share is of the **net** rise; above 100% reads "more than the whole rise: without them the segment would be below normal" (table: "> 100%").
+- New `conc_min_events` (2).
+- Picking a week or a range on the chart: per-period series totals, the top entities of each period (sparse) and the sub-segments per period are now in the report.
+- 53 checks.
+
 ### 9 Dec 2026: segment_monitor.py, built from the needs
 
 **The user's words:** "Well, think of this, both risk and count monitor using basically same datasource. Any option to have a tool that can use same principle for multiple slightly different purposes?" Then: "I mean, don't start with what we already have, the 2 py file. But start with the needs, and how we can have a py and a config to meet that. My needs is to spot abnormal increasing in segment, in some timeframe, and could be use metrics predefined, and base on statistical tools, like z score, fisher"

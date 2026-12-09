@@ -57,18 +57,19 @@ r = run_segment_monitor(CONFIG)              # r['alarms'] DataFrame, r['scored'
 - **Alarm:** calendar z > `z` (2) with at least `min_base` (6) usable baseline periods; Fisher q ≤ `q` (0.05, Benjamini–Hochberg per metric × unit × timeframe) **and** odds ratio ≥ `or_min` (1.5) **and** at least `min_flag` (3) flagged; rank test q ≤ `q`. Every test needs the volume gate: `n ≥ min_n` (4) or amount > `min_amt` (off by default).
 
 **Concentration: Broad or Driven by few.** For each alarm and each entity column:
-1. Each entity's **excess** = its recent count (flagged, rows or amount) minus what was expected from its own base (scaled to the recent exposure). For peers, expected = the peer rate × its recent base.
-2. The smallest group of top entities (≤ `conc_max`, 4) holding ≥ `conc_share` (50%) of the segment's excess is **removed in Spark** and the same test is run again. This is exact, distinct clients included.
+1. Each entity's **excess** = its recent count (flagged, rows or amount) minus what was expected from its own base (scaled to the recent exposure). For peers, expected = the peer rate × its recent base. The segment's **rise** = the sum of all excesses (actual − expected). Entities that went down offset it, so one entity can hold **more than the whole rise**: without it, the segment would be below normal. The report says so rather than showing e.g. 134%.
+2. The smallest group of top entities (≤ `conc_max`, 4), each with at least `conc_min_events` (2) recent events, holding ≥ `conc_share` (50%) of the rise is **removed in Spark**, and the same test is run again. This is exact, distinct clients included. The minimum of 2 events stops "a few clients with one flag each" from counting as concentration in small segments.
 3. If it no longer fires, the alarm is **Driven by few** (the entity column needing the fewest entities is named). Otherwise **Broad**: either no small group holds half of the excess, or it still fires without them. The report shows both cases, e.g. a seller holding 75% of the excess while the segment still fires without it.
 
 **The report** (offline, plain): what was tested, counts of broad and driven-by-few alarms, filters (timeframe, metric, label, search) and the alarms, strongest first. Click one for:
 - the evidence: value vs baseline, z, or the 2×2 table with p, q and odds ratio;
 - the verdict;
-- the history chart with **"Without top …"** lines;
+- the history chart, which opens on the newest periods, with **"Without top …"** lines over the scored periods and a caption such as "wk 2026-10-19: 5.0% → 1.2% without S_BAD";
+- **tap a week (then a second week for a range)** to see what drove any period in the history: the value vs the other periods, who holds the rise (among the top entities of each period, against their own other periods) and the sub-segments. This is descriptive only: for a test and a verdict on an old period, run again with `as_of` just after it;
 - per entity column, who holds the excess;
 - the drill-down by the other segment columns.
 
-**Settings** (`DEFAULTS`): `history`, `recent`, `z`, `q`, `or_min`, `min_n`, `min_amt`, `min_flag`, `min_base`, `conc_share`, `conc_max`, `conc_list` (entities listed, 10), `drill`, `drill_top` (6), `max_alarms` (300, strongest analysed for concentration and drill-down), `mask_entities` (hash the ids in the report), `tz`.
+**Settings** (`DEFAULTS`): `history`, `recent`, `z`, `q`, `or_min`, `min_n`, `min_amt`, `min_flag`, `min_base`, `conc_share`, `conc_max`, `conc_min_events` (2), `conc_list` (entities listed, and kept per period for picking, 10), `drill`, `drill_top` (6), `max_alarms` (300, strongest analysed for concentration and drill-down), `mask_entities` (hash the ids in the report), `tz`.
 
 **Spark work:** one pass per timeframe for every segment and metric together (segments unpivoted), one daily pass for rank tests, then for the alarmed values only: one pass per entity column × timeframe, one "without" pass per timeframe, and one drill-down pass per timeframe. A failure in the first passes stops the run with one `FAILED at step i/n` line; with `stop_on_error=False`, a failed concentration or drill-down step is skipped and listed in the report.
 
@@ -213,7 +214,7 @@ send_report(r, to=['team@company.com'], smtp_host='smtp.company.com', smtp_user=
 ## Tests
 
 ```bash
-python python/monitoring/tests/test_segment_monitor.py      # 42 checks; needs pyspark + java (planted cases on a local Spark)
+python python/monitoring/tests/test_segment_monitor.py      # 53 checks; needs pyspark + java (planted cases on a local Spark)
 python python/monitoring/tests/test_monitor.py              # 9 checks + both suites below again, through run_monitor
 python python/monitoring/tests/test_change_monitor.py       # 35 checks, fake Spark
 python python/monitoring/tests/test_risk_ratio_monitor.py   # 61 checks; Part B needs pyspark + java

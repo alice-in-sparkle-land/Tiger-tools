@@ -228,6 +228,18 @@ if SparkSession is not None:
     ok('report: web shows S_BAD as the top seller with most of the excess, and "still an alarm" without it',
        bw is not None and bw['conc']['seller_id']['top'][0]['id'] == 'S_BAD' and bw['conc']['seller_id']['top'][0]['share'] > 0.5
        and bw['conc']['seller_id']['without']['fires'] is True)
+    shares = [r['share'] for a in P['alarms'] for d in (a['conc'] or {}).values() for r in d['top'] if r['share'] is not None]
+    wcs = [a for a in P['alarms'] if a['akey'] == wc['akey'].iloc[0]][0]['conc']['seller_id']
+    ok('share of the net rise: S_BAD holds most of web | central (C_777 59% of product c), shares can pass 100%',
+       wcs['top'][0]['id'] == 'S_BAD' and wcs['top'][0]['share'] > 0.5 and abs(pa['conc']['client_id']['top'][0]['share'] - 0.59) < 0.02
+       and max(shares) > 0, (wcs['top'][0], pa['conc']['client_id']['top'][0]))
+    wcw = [a for a in P['alarms'] if a['seg'] == 'channel+region' and a['val'] == 'web | central' and a['timeframe'] == 'weekly' and a['unit'] == 'rows']
+    ok('min events: clients with 1 flag each never make "few" (web | central weekly)',
+       len(wcw) == 1 and wcw[0]['conc']['client_id']['few'] is None and wcw[0]['label'] == 'few' and wcw[0]['driven_by'] == 'seller_id',
+       wcw[0]['conc']['client_id']['few'] if wcw else 'no alarm')
+    ok('weeks: calendar alarms carry per-week entities and sub-segments (C_777 among product c clients)',
+       pa.get('weeks') and 'C_777' in pa['weeks']['ent']['client_id']['ids'] and 'channel' in pa['weeks']['drill']
+       and len(pa['series']['num']) == len(pa['series']['p']))
     ok('report: drill-down inside an alarm (south split by channel and product)',
        any(a['seg'] == 'region' and a['val'] == 'south' and a['drill'] and 'channel' in a['drill'] for a in P['alarms']))
     ok('report: offline (no http/https, no fetch)', not re.search(r'(src|href)=["\']https?:', H) and 'fetch(' not in H)
@@ -260,6 +272,8 @@ if SparkSession is not None:
     ok('star import: the file pasted after `from pyspark.sql.functions import *` gives the same alarms',
        rp['ok'] and rp['alarms'].drop(columns=['akey']).equals(al.drop(columns=['akey'])))
 
+    wk_aug = [pd.Timestamp('2026-08-03'), pd.Timestamp('2026-08-10'), pd.Timestamp('2026-08-17')]
+    aug_share = c.reindex(wk_aug).sum() / tot.reindex(wk_aug).sum()
     # browser
     try:
         from playwright.sync_api import sync_playwright
@@ -282,6 +296,29 @@ if SparkSession is not None:
                    and has_alt and pg.locator('.ch path.alt').count() == 1 and not errs, (n_cards, n_few, int((al['label'] == 'few').sum()), has_alt, pg.locator('.ch path.alt').count(), errs[:2]))
                 ok(f'browser {w}px: no sideways scroll', not pg.evaluate('document.documentElement.scrollWidth > window.innerWidth'))
                 pg.screenshot(path=os.path.join(TMP, f'panel_{w}.png'), full_page=True)
+                ok(f'browser {w}px: the chart opens on the newest periods, and says "before -> without"',
+                   pg.evaluate("document.querySelector('#mB .ch').scrollLeft") >= pg.evaluate("document.querySelector('#mB .ch').scrollWidth - document.querySelector('#mB .ch').clientWidth - 2")
+                   and (w > 900 or pg.evaluate("document.querySelector('#mB .ch').scrollLeft") > 0)
+                   and '→' in pg.inner_text('#mB .altc') and 'without C_777' in pg.inner_text('#mB .altc'), pg.inner_text('#mB .altc') if pg.locator('#mB .altc').count() else '')
+                # pick the last week, then a range in August
+                n_p = pg.evaluate("CUR.series.p.length")
+                pg.evaluate(f"document.querySelector('#mB .hit[data-i=\"{n_p - 1}\"]').dispatchEvent(new MouseEvent('click', {{bubbles: true}}))"); pg.wait_for_timeout(80)
+                last = pg.inner_text('#mB .selc')
+                first_id = pg.evaluate("(document.querySelector('#mB .selc table tr:nth-child(2) td')||{}).textContent")
+                i0 = pg.evaluate("CUR.series.p.indexOf('wk 2026-08-03')"); i1 = pg.evaluate("CUR.series.p.indexOf('wk 2026-08-17')")
+                pg.evaluate(f"document.querySelector('#mB .hit[data-i=\"{i0}\"]').dispatchEvent(new MouseEvent('click', {{bubbles: true}}))")
+                pg.evaluate("SEL=null; draw()")
+                pg.evaluate(f"document.querySelector('#mB .hit[data-i=\"{i0}\"]').dispatchEvent(new MouseEvent('click', {{bubbles: true}}))")
+                pg.evaluate(f"document.querySelector('#mB .hit[data-i=\"{i1}\"]').dispatchEvent(new MouseEvent('click', {{bubbles: true}}))"); pg.wait_for_timeout(80)
+                rng = pg.inner_text('#mB .selc')
+                rv = pg.evaluate(f"rangeValue(CUR, CUR.series, [{i0},{i0 + 1},{i1}])")
+                ok(f'browser {w}px: pick the last week -> C_777 tops the clients; pick 3-17 Aug -> C_777 absent, a range',
+                   'Picked: wk 2026-10-19' in last and first_id == 'C_777'
+                   and 'Picked: wk 2026-08-03 → wk 2026-08-17' in rng and '(3 periods)' in rng and 'C_777' not in rng,
+                   (last[:300], rng[:300]))
+                ok(f'browser {w}px: picked-period share = plain pandas (product c, 3-17 Aug)', abs(rv - aug_share) < 1e-9, (rv, aug_share))
+                pg.click('#selX'); pg.wait_for_timeout(50)
+                ok(f'browser {w}px: Clear removes the picked period', pg.locator('#mB .selc').count() == 0)
                 pg.keyboard.press('Escape'); pg.select_option('#fL', '')
                 pg.screenshot(path=os.path.join(TMP, f'list_{w}.png'), full_page=False)
             b.close()

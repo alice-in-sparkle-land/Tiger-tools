@@ -20,7 +20,8 @@ CONFIG (see EXAMPLE_CONFIG):
   settings     thresholds; only what you change (see DEFAULTS)
 
 Only increases are flagged. Each alarm is labelled 'Broad' or 'Driven by few': for every entity column,
-the smallest group of top entities (<= conc_max) holding >= conc_share of the excess is removed in Spark
+the smallest group of top entities (<= conc_max, each with >= conc_min_events recent events) holding
+>= conc_share of the segment's rise (actual - expected) is removed in Spark
 and the same test is run again. If it no longer fires, the alarm is driven by those entities.
 
 Imports only standard Python, pandas, numpy, PySpark and sachGiaoKhoa. Safe after
@@ -45,6 +46,7 @@ DEFAULTS = {
     'min_base':     6,           # calendar: usable baseline periods needed
     'conc_share':   0.5,         # 'driven by few': <= conc_max entities hold >= this share of the excess ...
     'conc_max':     4,           # ... and the test no longer fires without them
+    'conc_min_events': 2,        # an entity counts toward 'few' only with at least this many recent events
     'conc_list':    10,          # top entities listed per entity column
     'drill':        True,        # split each alarm by the other segment columns
     'drill_top':    6,           # sub-segments shown per split
@@ -635,10 +637,19 @@ def score_calendar(agg, keys, m, u, t, per, cfg):
     out['strength'] = out['z'].fillna(-99).clip(upper=99) * out['lag'].map(lambda L: w.get(L, 0.5))
     out = out.sort_values(['fires', 'strength'], ascending=[False, False]).drop_duplicates('_key')
     SD = dict(stats)
+    rn_c, rd_c, _ = _cols(m, 'rows')
+    rnum = piv(rn_c) if u != 'rows' else num
+    rden = (piv(rd_c) if rd_c else None) if u != 'rows' else den
+    tot_sn = a.groupby(['_sn', '_bk'])[num_c].sum().unstack().reindex(columns=per).fillna(0) if '_sn' in keys else None
+    r2 = lambda arr: [_round(float(x), 2) for x in arr]
     for k, st in zip(out['_key'], out['stat']):
         S = SD[st]                                      # the chart shows the statistic that alarmed
         series[k] = {'p': [fmt_period(p, t['gran']) for p in per], 'v': [_nz(x) for x in S.loc[k].values],
-                     'mu': _nz(S.loc[k, base_p].mean()), 'sd': _nz(S.loc[k, base_p].std()), 'rec': rec_n}
+                     'mu': _nz(S.loc[k, base_p].mean()), 'sd': _nz(S.loc[k, base_p].std()), 'rec': rec_n,
+                     # per-period totals, for any range picked in the report
+                     'num': r2(num.loc[k].values), 'den': r2(den.loc[k].values) if den is not None else None,
+                     'tot': r2(tot_sn.loc[k[0]].values) if (st == 'share' and tot_sn is not None) else None,
+                     'rnum': r2(rnum.loc[k].values), 'rden': r2(rden.loc[k].values) if rden is not None else None}
     return out, series
 
 
@@ -802,23 +813,29 @@ def entity_excess(ent_agg, alarm, m, t, per_rec, per_base, peer_rate=None):
     return out.sort_values('excess', ascending=False)
 
 
+def net_rise(ex):
+    """The segment's rise = actual - expected, summed over all its entities (those that went down offset it).
+    One entity can hold more than the whole rise: without it the segment would be below normal."""
+    return float(ex['excess'].sum()) if ex is not None and len(ex) else 0.0
+
+
 def pick_few(ex, cfg):
-    """Smallest group of top entities (<= conc_max) holding >= conc_share of the total excess."""
-    if ex is None or ex.empty:
+    """Smallest group of top entities (<= conc_max, each with >= conc_min_events recent events) holding
+    >= conc_share of the segment's net rise."""
+    if ex is None or ex.empty or ex['excess'].sum() <= 0:
         return None
-    total = ex['excess'].sum()
-    if total <= 0:
+    gross = net_rise(ex)
+    top = ex[(ex.index != '(null)') & (ex['excess'] > 0) & (ex['recent'] >= cfg['conc_min_events'])]
+    if top.empty:
         return None
-    top = ex[ex.index != '(null)']
-    top = top[top['excess'] > 0]
-    cum = top['excess'].cumsum() / total
+    cum = top['excess'].cumsum() / gross
     hit = cum[cum >= cfg['conc_share'] - 1e-12]
     if hit.empty:
         return None
     k = list(cum.index).index(hit.index[0]) + 1
     if k > cfg['conc_max']:
         return None
-    return {'ids': list(top.index[:k]), 'share': float(cum.iloc[k - 1]), 'total': float(total)}
+    return {'ids': list(top.index[:k]), 'share': float(cum.iloc[k - 1]), 'total': gross}
 
 
 # ============================================================================
@@ -1034,7 +1051,7 @@ def run_segment_monitor(config, spark=None, sql_var=None, replace_sql_var=None, 
     top = al.head(cfg['max_alarms'])
     if len(al) > len(top):
         log(f"  only the strongest {len(top)} of {len(al)} alarms are analysed (max_alarms)")
-    conc, drills, without = {}, {}, {}
+    conc, drills, without, wk_ent = {}, {}, {}, {}
     mby = {m['name']: m for m in metrics}
     k = len(plan)
     for t in tfs:
@@ -1072,12 +1089,14 @@ def run_segment_monitor(config, spark=None, sql_var=None, replace_sql_var=None, 
                 few = pick_few(ex, cfg)
                 lst = []
                 if ex is not None and ex['excess'].sum() > 0:
-                    tot = ex['excess'].sum()
+                    tot = net_rise(ex)
                     for ev, r in ex.head(cfg['conc_list']).iterrows():
                         lst.append({'id': _mask(ev, cfg['mask_entities']), 'recent': _nz(r['recent'], 2),
                                     'expected': _nz(r['expected'], 2), 'excess': _nz(r['excess'], 2),
                                     'share': _nz(r['excess'] / tot, 4)})
                 info[e] = {'top': lst, 'few': None}
+                if t['type'] == 'calendar':
+                    wk_ent.setdefault(a['akey'], {})[e] = week_entities(ent_aggs[e], a, m, per, cfg)
                 if few:
                     vid = f"{a['akey']}|{e}"
                     info[e]['few'] = {'ids': [_mask(x, cfg['mask_entities']) for x in few['ids']],
@@ -1170,7 +1189,7 @@ def run_segment_monitor(config, spark=None, sql_var=None, replace_sql_var=None, 
         (f", {(al['label'] == 'not checked').sum()} not checked" if (al['label'] == 'not checked').any() else ''))
 
     # drill-down tables
-    drill_out = {}
+    drill_out, wk_drill = {}, {}
     for t in tfs:
         D = drills.get(t['name'])
         if D is None or D.empty:
@@ -1182,12 +1201,17 @@ def run_segment_monitor(config, spark=None, sql_var=None, replace_sql_var=None, 
             if sub.empty:
                 continue
             tabs = {}
+            wk = {}
             for csn, g in sub.groupby('_sn'):
                 rows = _drill_rows(g, m, u, t, a, periods.get((t['name'], m['name'])), cfg)
                 if rows:
                     tabs[csn] = rows
+                if t['type'] == 'calendar':
+                    wk[csn] = week_drill(g, m, u, periods[(t['name'], m['name'])], cfg)
             if tabs:
                 drill_out[a['akey']] = tabs
+            if wk:
+                wk_drill[a['akey']] = wk
 
     # ---- 4. report ----
     log('\n[4/4] write report')
@@ -1203,7 +1227,7 @@ def run_segment_monitor(config, spark=None, sql_var=None, replace_sql_var=None, 
                  'generated': pd.Timestamp.now(tz=cfg['tz']).strftime('%Y-%m-%d %H:%M'),
                  'n_tests': int(len(sc)), 'n_alarms': int(len(al)), 'failed': result['failed'],
                  'cfg': {k: cfg[k] for k in ('z', 'q', 'or_min', 'min_n', 'min_amt', 'min_flag', 'min_base',
-                                             'conc_share', 'conc_max')},
+                                             'conc_share', 'conc_max', 'conc_min_events', 'conc_list')},
                  'segments': [s['name'] for s in segs], 'entities': ents,
                  'metrics': [{'name': m['name'], 'type': m['type'], 'units': m['units']} for m in metrics],
                  'timeframes': [{'name': t['name'], 'type': t['type'],
@@ -1223,6 +1247,8 @@ def run_segment_monitor(config, spark=None, sql_var=None, replace_sql_var=None, 
                 if d.get('few') and d['few']['vid'] in wo_series:
                     d['series'] = wo_series[d['few']['vid']]
         rec['drill'] = drill_out.get(a['akey'])
+        if a['tf_type'] == 'calendar':
+            rec['weeks'] = {'ent': wk_ent.get(a['akey']), 'drill': wk_drill.get(a['akey'])}
         payload['alarms'].append(rec)
     html = render_html(_clean_json(payload))
     d = os.path.dirname(out_path)
@@ -1289,6 +1315,42 @@ def _z_at(sub, m, u, per, base_p, period, stat, cfg, A=None, alarm=None):
     if sd == 0:
         return (99.0 if v[period] > mu else 0.0), ser
     return float((v[period] - mu) / sd), ser
+
+
+def week_entities(ent_agg, alarm, m, per, cfg):
+    """Per period: the top entities by events (rows unit), as sparse weekly series, for any range picked in the report."""
+    num_c = _cols(m, 'rows')[0]
+    e = ent_agg[(ent_agg['_sn'] == alarm['_sn']) & (ent_agg['_sv'] == alarm['_sv']) & ent_agg['_bk'].isin(per)]
+    e = e[(e['_ev'] != '(null)') & (e[num_c] > 0)]
+    if e.empty:
+        return {'ids': [], 'w': []}
+    ids = set()
+    for _, g in e.groupby('_bk'):
+        ids.update(g.nlargest(cfg['conc_list'], num_c)['_ev'])
+    pos = {p: i for i, p in enumerate(per)}
+    e = e[e['_ev'].isin(ids)]
+    out_ids, out_w = [], []
+    for ev, g in e.groupby('_ev'):
+        out_ids.append(_mask(ev, cfg['mask_entities']))
+        out_w.append([[pos[p], _round(float(v), 2)] for p, v in zip(g['_bk'], g[num_c])])
+    return {'ids': out_ids, 'w': out_w}
+
+
+def week_drill(g, m, u, per, cfg):
+    """Per period: the sub-segments of one column inside an alarm (largest drill_top by volume)."""
+    num_c, den_c, n_c = _cols(m, u)
+    if num_c not in g.columns:
+        num_c, den_c, n_c = _cols(m, 'rows')
+    a_c = f"a{m['i']}"
+    g = g[g['_bk'].isin(per)]
+    keep = g.groupby('_sv')[n_c].sum().nlargest(cfg['drill_top']).index
+    out = []
+    for v in keep:
+        h = g[g['_sv'] == v].groupby('_bk')[list(dict.fromkeys([num_c, n_c, a_c] + ([den_c] if den_c else [])))].sum().reindex(per).fillna(0)
+        out.append({'v': v, 'num': [_round(float(x), 2) for x in h[num_c]],
+                    'den': [_round(float(x), 2) for x in h[den_c]] if den_c else None,
+                    'n': [_round(float(x), 2) for x in h[n_c]], 'amt': [_round(float(x), 2) for x in h[a_c]]})
+    return out
 
 
 def _drill_rows(g, m, u, t, a, per, cfg):
@@ -1381,6 +1443,12 @@ padding:20px 10px;overflow-y:auto;z-index:50}.ov[hidden]{display:none}
 .leg{display:flex;flex-wrap:wrap;gap:10px;color:var(--mut);font-size:11px}
 .leg i{display:inline-block;width:16px;height:0;border-top:2px solid var(--ln);vertical-align:middle;margin-right:4px}
 .leg i.d{border-top-style:dashed;border-color:var(--mut)}.leg i.h{border-top-style:dashed;border-color:var(--up)}.leg i.a{border-top-style:dashed;border-color:var(--alt)}
+.ch .altp{fill:var(--alt)}.ch .selb{fill:rgba(42,120,214,.14)}.ch .hit{fill:transparent;cursor:pointer}
+.leg i.s{border-top:8px solid rgba(42,120,214,.3);height:8px;width:12px}
+.altc{border-left:3px solid var(--alt);padding:3px 8px;margin:2px 0 6px;font-size:12.5px}
+.selc{border:1px solid var(--alt);border-radius:9px;padding:9px 11px;margin-top:10px;background:var(--card)}
+.selh{display:flex;flex-wrap:wrap;gap:6px;align-items:center}.selh span{color:var(--mut)}
+.selh button{margin-left:auto;font:inherit;border:1px solid var(--bd);background:var(--bg);color:var(--fg);border-radius:6px;padding:2px 9px;cursor:pointer}
 .warn{background:var(--upbg);border-color:var(--up);color:var(--up)}
 .fewrow td{background:var(--fewbg)}
 </style></head><body>
@@ -1410,7 +1478,8 @@ const esc = s => String(s==null?'':s).replace(/[&<>"']/g, c => ({'&':'&amp;','<'
 const fN = v => v==null ? '–' : Math.abs(v)>=1e9 ? (v/1e9).toFixed(2)+'B' : Math.abs(v)>=1e6 ? (v/1e6).toFixed(1)+'M' :
   Math.abs(v)>=1e4 ? Math.round(v).toLocaleString('en-US') : (Math.round(v*100)/100).toLocaleString('en-US');
 const fP = v => v==null ? '–' : (v*100).toFixed(v<0.1?2:1)+'%';
-const shareTxt = x => x>=1 ? 'all of the excess ('+Math.round(x*100)+'%)' : Math.round(x*100)+'% of the excess';
+const shareTxt = x => x>1 ? 'more than the whole rise ('+Math.round(x*100)+'%): without them the segment would be below normal' : Math.round(x*100)+'% of the rise';
+const fS = x => x==null ? '–' : x>1 ? '> 100%' : fP(x);
 const isPct = a => a.mtype==='rate' || a.stat==='share';
 const fV = (a, v) => isPct(a) ? fP(v) : fN(v);
 const fQ = v => v==null ? '–' : v<0.0001 ? v.toExponential(1) : v.toFixed(4);
@@ -1426,7 +1495,7 @@ if(M.failed && M.failed.length) $('#warn').innerHTML = '<div class="card warn"><
 $('#tfs').innerHTML = M.timeframes.map(t=>`<li><b>${esc(t.name)}</b>: ${esc(t.desc)}</li>`).join('') +
   `<li>Metrics: ${M.metrics.map(m=>'<b>'+esc(m.name)+'</b> ('+m.type+(m.units.length>1||m.units[0]!=='rows'?', by '+m.units.join(' and '):'')+')').join(', ')}. Segments: ${M.segments.map(esc).join(', ')}.</li>` +
   `<li>Alarm: z &gt; ${M.cfg.z} (calendar), or q ≤ ${M.cfg.q} with odds ratio ≥ ${M.cfg.or_min} (Fisher) · volume: n ≥ ${M.cfg.min_n}${M.cfg.min_amt!=null?' or amount > '+fN(M.cfg.min_amt):''}.</li>` +
-  (M.entities.length ? `<li>Concentration: ${M.entities.map(esc).join(', ')}. "Driven by few" = ≤ ${M.cfg.conc_max} of them hold ≥ ${Math.round(M.cfg.conc_share*100)}% of the excess, and without them the test no longer fires.</li>` : '');
+  (M.entities.length ? `<li>Concentration: ${M.entities.map(esc).join(', ')}. "Driven by few" = ≤ ${M.cfg.conc_max} of them, each with ≥ ${M.cfg.conc_min_events} recent events, hold ≥ ${Math.round(M.cfg.conc_share*100)}% of the rise, and without them the test no longer fires. The rise = actual − expected for the segment; one entity can hold more than all of it when others went down.</li>` : '');
 const A = D.alarms;
 const nF = A.filter(a=>a.label==='few').length, nB = A.filter(a=>a.label==='broad').length;
 $('#sum').innerHTML = `<span class="pill">${A.length} alarm(s)</span><span class="pill broad">${nB} broad</span><span class="pill few">${nF} driven by few</span>`;
@@ -1444,8 +1513,8 @@ function render(){
 }
 ['#fT','#fM','#fL'].forEach(s=>$(s).onchange=render); $('#fQ').oninput=render; render();
 
-let CUR=null, ALT=null;
-function open_(k){ CUR = A.find(a=>a.akey===k); ALT=null; draw(); $('#ov').hidden=false; document.body.style.overflow='hidden'; }
+let CUR=null, ALT=null, DRAWN=null;
+function open_(k){ CUR = A.find(a=>a.akey===k); ALT=null; SEL=null; DRAWN=null; $('#ov').hidden=false; document.body.style.overflow='hidden'; draw(); }
 function close_(){ $('#ov').hidden=true; document.body.style.overflow=''; }
 $('#mX').onclick=close_; $('#ov').onclick=e=>{ if(e.target.id==='ov') close_(); };
 document.addEventListener('keydown',e=>{ if(e.key==='Escape') close_(); });
@@ -1461,24 +1530,71 @@ function evidence(a){
     `<div style="grid-column:1/-1"><div class="wrap"><table><tr><th></th><th class="num">${what[0]}</th><th class="num">${what[1]}</th></tr>
     <tr><td>${r1}</td><td class="num">${fN(a.a)}</td><td class="num">${fN(a.b)}</td></tr><tr><td>${r2}</td><td class="num">${fN(a.c)}</td><td class="num">${fN(a.d)}</td></tr></table></div></div>`;
 }
-function chart(a, alt){
+function chart(a, alt, sel){
   const s=a.series; if(!s) return '';
   const n=s.p.length, W=760, H=230, L=50, R=16, T=14, B=34, pw=W-L-R, ph=H-T-B;
-  const vals=s.v.concat(alt?alt.v:[]).filter(v=>v!=null); if(!vals.length) return '';
+  const i0 = Math.max(0, n-s.rec-1);                 // the "without" line: the scored periods and the one before
+  const altv = alt ? alt.v.map((v,i)=>i>=i0?v:null) : null;
+  const vals=s.v.concat(altv||[]).filter(v=>v!=null); if(!vals.length) return '';
   const hi = s.mu!=null&&s.sd!=null ? s.mu+2*s.sd : null;
   let y0=0, y1=Math.max(...vals, hi||0)*1.1||1;
-  const x=i=>L+(n<2?pw/2:i*pw/(n-1)), y=v=>T+ph-(v-y0)/(y1-y0)*ph;
+  const st=pw/(n-1||1), x=i=>L+(n<2?pw/2:i*st), y=v=>T+ph-(v-y0)/(y1-y0)*ph;
   const fmt = v => isPct(a) ? (v*100).toFixed(y1<0.1?1:0)+'%' : fN(v);
   let h=`<svg viewBox="0 0 ${W} ${H}">`;
-  h+=`<rect class="rec" x="${x(n-s.rec)-(pw/(n-1||1))/2}" y="${T}" width="${(pw/(n-1||1))*s.rec}" height="${ph}"/>`;
+  h+=`<rect class="rec" x="${x(n-s.rec)-st/2}" y="${T}" width="${st*s.rec}" height="${ph}"/>`;
+  if(sel) h+=`<rect class="selb" x="${x(sel[0])-st/2}" y="${T}" width="${st*(sel[1]-sel[0]+1)}" height="${ph}"/>`;
   for(let k=0;k<=4;k++){ const v=y0+(y1-y0)*k/4; h+=`<line class="grid" x1="${L}" x2="${W-R}" y1="${y(v)}" y2="${y(v)}"/><text class="ax" x="${L-6}" y="${y(v)+3}" text-anchor="end">${fmt(v)}</text>`; }
   const step=Math.max(1,Math.ceil(n/8)); for(let i=0;i<n;i+=step) h+=`<text class="ax" x="${x(i)}" y="${H-12}" text-anchor="middle">${esc(s.p[i].replace('wk ',''))}</text>`;
   if(s.mu!=null) h+=`<line class="base" x1="${L}" x2="${W-R}" y1="${y(s.mu)}" y2="${y(s.mu)}"/>`;
   if(hi!=null) h+=`<line class="hi" x1="${L}" x2="${W-R}" y1="${y(hi)}" y2="${y(hi)}"/>`;
   const path=(v,cls)=>{ let d='',pen=false; v.forEach((q,i)=>{ if(q==null){pen=false;return;} d+=(pen?'L':'M')+x(i).toFixed(1)+' '+y(q).toFixed(1); pen=true; }); return `<path class="${cls}" d="${d}"/>`; };
-  h+=path(s.v,'ser'); if(alt) h+=path(alt.v,'alt');
+  h+=path(s.v,'ser');
+  if(altv){ h+=path(altv,'alt'); altv.forEach((v,i)=>{ if(v!=null) h+=`<circle class="altp" cx="${x(i)}" cy="${y(v)}" r="3"/>`; }); }
   const ai=s.p.indexOf(a.period); if(ai>=0&&s.v[ai]!=null) h+=`<circle class="pt" cx="${x(ai)}" cy="${y(s.v[ai])}" r="4"/><text class="zl" x="${x(ai)}" y="${y(s.v[ai])-8}" text-anchor="middle">z ${a.z>=99?'∞':a.z.toFixed(1)}</text>`;
+  if(a.weeks) for(let i=0;i<n;i++) h+=`<rect class="hit" data-i="${i}" x="${x(i)-st/2}" y="${T}" width="${st}" height="${ph}"><title>${esc(s.p[i])}</title></rect>`;
   return h+'</svg>';
+}
+// ---- a period picked on the chart: what drove it (descriptive, no re-test) ----
+let SEL=null;                                        // [from, to, done]
+const sumAt = (arr, idx) => arr ? idx.reduce((t,i)=>t+(arr[i]||0),0) : 0;
+function rangeValue(a, s, idx){
+  if(!idx.length) return null;
+  if(a.stat==='share') { const d=sumAt(s.tot,idx); return d>0 ? sumAt(s.num,idx)/d : null; }
+  if(s.den) { const d=sumAt(s.den,idx); return d>0 ? sumAt(s.num,idx)/d : null; }
+  return sumAt(s.num,idx)/idx.length;                // count, sum: per period
+}
+function selHtml(a){
+  const s=a.series, W=a.weeks; if(!SEL||!W) return '';
+  const n=s.p.length, idx=[], oth=[];
+  for(let i=0;i<n;i++){ if(i>=SEL[0]&&i<=SEL[1]) idx.push(i); else if(s.v[i]!=null) oth.push(i); }
+  const lbl = SEL[0]===SEL[1] ? esc(s.p[SEL[0]]) : esc(s.p[SEL[0]])+' → '+esc(s.p[SEL[1]]);
+  const v=rangeValue(a,s,idx), b=rangeValue(a,s,oth);
+  let h=`<div class="selc"><div class="selh"><b>Picked: ${lbl}</b> <span>(${idx.length} period${idx.length>1?'s':''})</span><button id="selX">Clear</button></div>`+
+    `<div class="sub">${esc(a.metric)}${esc(unitL(a.unit))}: <b>${fV(a,v)}</b> vs <b>${fV(a,b)}</b> in the other ${oth.length} periods${v!=null&&b?' (× '+(v/b).toFixed(2)+')':''}. `+
+    `${SEL[2]?'Tap a week to start again.':'Tap another week to make a range.'} Descriptive only: no test or verdict for a picked period.</div>`;
+  // entities: excess against what their own other periods predict
+  const rate = !!s.rden || a.mtype==='mean';
+  const scale = rate ? (sumAt(s.rden||s.den,oth)>0 ? sumAt(s.rden||s.den,idx)/sumAt(s.rden||s.den,oth) : 0) : (oth.length ? idx.length/oth.length : 0);
+  Object.entries(W.ent||{}).forEach(([e,d])=>{
+    const rows = d.ids.map((id,k)=>{ let r=0,o=0; d.w[k].forEach(([i,q])=>{ if(i>=SEL[0]&&i<=SEL[1]) r+=q; else o+=q; }); return {id, r, exp:o*scale, ex:r-o*scale}; })
+      .filter(x=>x.r>0).sort((p,q)=>q.ex-p.ex);
+    const gross = sumAt(s.rnum,idx) - sumAt(s.rnum,oth)*scale;      // the segment's net rise in the picked period
+    h+=`<h3>${esc(e)}: who holds the rise in the picked period</h3>`;
+    if(!rows.length||gross<=0){ h+='<div class="empty">No rise in the picked period (it is at or below what the other periods predict).</div>'; return; }
+    h+=`<div class="wrap"><table><tr><th>${esc(e)}</th><th class="num">picked</th><th class="num">expected</th><th class="num">excess</th><th class="num">share</th></tr>`+
+      rows.slice(0,M.cfg.conc_list||10).map(x=>`<tr><td class="id" title="${esc(x.id)}">${esc(x.id)}</td><td class="num">${fN(x.r)}</td><td class="num">${fN(x.exp)}</td><td class="num">${fN(x.ex)}</td><td class="num">${fS(x.ex/gross)}</td></tr>`).join('')+'</table></div>'+
+      `<div class="sub">Among the top ${M.cfg.conc_list||10} ${esc(e)} of each period. Expected = their events in the other periods, scaled to the picked one. Share = of the segment's rise (${fN(gross)} events above expected).</div>`;
+  });
+  Object.entries(W.drill||{}).forEach(([col,kids])=>{
+    h+=`<h3>Inside, by ${esc(col)}: picked vs other periods</h3><div class="wrap"><table><tr><th>${esc(col)}</th><th class="num">n</th><th class="num">picked</th><th class="num">other</th><th class="num">×</th></tr>`+
+      kids.map(k=>{ const nn=sumAt(k.n,idx), am=sumAt(k.amt,idx);
+        const val=(ix)=> k.den ? (sumAt(k.den,ix)>0?sumAt(k.num,ix)/sumAt(k.den,ix):null) : (ix.length?sumAt(k.num,ix)/ix.length:null);
+        const pv=val(idx), ov=val(oth), thin = !(nn>=M.cfg.min_n || (M.cfg.min_amt!=null && am>M.cfg.min_amt));
+        const f = q => q==null ? '–' : (a.mtype==='rate' ? fP(q) : fN(q));
+        return `<tr><td class="id" title="${esc(k.v)}">${esc(k.v)}</td><td class="num">${fN(nn)}</td>`+(thin?'<td class="num" colspan="3" style="color:var(--mut)">thin</td>':
+          `<td class="num">${f(pv)}</td><td class="num">${f(ov)}</td><td class="num">${pv!=null&&ov?(pv/ov).toFixed(2):'–'}</td>`)+'</tr>'; }).join('')+'</table></div>';
+  });
+  return h+'</div>';
 }
 function draw(){
   const a=CUR;
@@ -1488,21 +1604,25 @@ function draw(){
   const C=a.conc||{}, ents=Object.keys(C);
   if(a.label==='few'){ const d=C[a.driven_by], w=d.without||{};
     h+=`<div class="verdict few">Driven by few: ${esc(a.driven_by)} ${esc(d.few.ids.join(', '))}<span>They hold ${shareTxt(d.few.share)}. Without them: ${a.test==='z'?'z '+(w.z==null?'–':w.z.toFixed(1)):'q '+fQ(w.q)+(w.value!=null?' ('+fV(a,w.value)+' vs '+fV(a,w.base)+')':'')} → no alarm.</span></div>`; }
-  else if(a.label==='broad') h+=`<div class="verdict broad">Broad<span>${ents.length?'No group of ≤ '+M.cfg.conc_max+' '+ents.join(' / ')+' explains it: it still fires without the top ones, or the excess is spread.':''}</span></div>`;
+  else if(a.label==='broad') h+=`<div class="verdict broad">Broad<span>${ents.length?'No group of ≤ '+M.cfg.conc_max+' '+ents.join(' / ')+' explains it: it still fires without the top ones, or the rise is spread.':''}</span></div>`;
   if(a.series){
     const alts = ents.filter(e=>C[e].series);
     h+='<h3>History</h3>';
     if(alts.length) h+=`<div class="seg" id="alt"><button data-e="" class="${!ALT?'on':''}">All</button>`+alts.map(e=>`<button data-e="${esc(e)}" class="${ALT===e?'on':''}">Without top ${esc(e)}</button>`).join('')+'</div>';
-    h+=`<div class="ch">${chart(a, ALT?C[ALT].series:null)}</div><div class="leg"><span><i></i>${esc(a.metric)}</span><span><i class="d"></i>baseline mean</span><span><i class="h"></i>+2σ</span>${ALT?'<span><i class="a"></i>without '+esc(C[ALT].few.ids.join(', '))+'</span>':''}<span>shaded = scored periods</span></div>`;
+    if(ALT){ const al=C[ALT].series.v, s=a.series, ai=s.p.indexOf(a.period), same=s.v.slice(0,s.p.length-s.rec).every((v,i)=>v==null?al[i]==null:al[i]!=null&&Math.abs(v-al[i])<1e-9);
+      h+=`<div class="altc">${esc(a.period)}: <b>${fV(a,s.v[ai])}</b> → <b>${fV(a,al[ai])}</b> without ${esc(C[ALT].few.ids.join(', '))}.${same?' Before the scored periods the line is the same without them.':''}</div>`; }
+    if(a.weeks) h+=`<div class="sub">Tap a week on the chart to see what drove it; tap a second week for a range.</div>`;
+    h+=`<div class="ch">${chart(a, ALT?C[ALT].series:null, SEL)}</div><div class="leg"><span><i></i>${esc(a.metric)}</span><span><i class="d"></i>baseline mean</span><span><i class="h"></i>+2σ</span>${ALT?'<span><i class="a"></i>without '+esc(C[ALT].few.ids.join(', '))+'</span>':''}<span>shaded = scored periods</span>${SEL?'<span><i class="s"></i>picked</span>':''}</div>`;
+    h+=selHtml(a);
   }
   ents.forEach(e=>{ const d=C[e];
-    h+=`<h3>${esc(e)}: who holds the excess</h3>`;
+    h+=`<h3>${esc(e)}: who holds the rise</h3>`;
     if(!d.top.length){ h+='<div class="empty">No excess to split.</div>'; return; }
     const few=new Set(d.few?d.few.ids:[]);
     h+=`<div class="wrap"><table><tr><th>${esc(e)}</th><th class="num">recent</th><th class="num">expected</th><th class="num">excess</th><th class="num">share</th></tr>`+
-      d.top.map(r=>`<tr class="${few.has(r.id)?'fewrow':''}"><td class="id" title="${esc(r.id)}">${esc(r.id)}</td><td class="num">${fN(r.recent)}</td><td class="num">${fN(r.expected)}</td><td class="num">${fN(r.excess)}</td><td class="num">${fP(r.share)}</td></tr>`).join('')+'</table></div>';
+      d.top.map(r=>`<tr class="${few.has(r.id)?'fewrow':''}"><td class="id" title="${esc(r.id)}">${esc(r.id)}</td><td class="num">${fN(r.recent)}</td><td class="num">${fN(r.expected)}</td><td class="num">${fN(r.excess)}</td><td class="num">${fS(r.share)}</td></tr>`).join('')+'</table></div>';
     if(d.few){ const w=d.without||{}; h+=`<div class="sub">Top ${d.few.ids.length} hold ${shareTxt(d.few.share)}. Without them: ${a.test==='z'?'z '+(w.z==null?'–':w.z.toFixed(1)):'q '+fQ(w.q)} → ${w.fires?'<b>still an alarm</b>':'<b>no alarm</b>'}.</div>`; }
-    else h+=`<div class="sub">No group of ≤ ${M.cfg.conc_max} holds ${Math.round(M.cfg.conc_share*100)}% of the excess.</div>`;
+    else h+=`<div class="sub">No group of ≤ ${M.cfg.conc_max} (each with ≥ ${M.cfg.conc_min_events} recent events) holds ${Math.round(M.cfg.conc_share*100)}% of the rise.</div>`;
   });
   if(a.drill){
     h+='<h3>Inside '+esc(a.seg)+' = '+esc(a.val)+'</h3>';
@@ -1512,8 +1632,15 @@ function draw(){
 `<td class="num">${a.mtype==='rate'?fP(r.value):fN(r.value)}</td><td class="num">${a.mtype==='rate'?fP(r.base):fN(r.base)}</td><td class="num">${r.lift==null?'–':r.lift.toFixed(2)}</td>`)+'</tr>').join('')+'</table></div>';
     });
   }
+  const old=document.querySelector('#mB .ch'), keep=old&&DRAWN===a ? old.scrollLeft : null;
   $('#mB').innerHTML = h;
+  const ch=document.querySelector('#mB .ch');
+  if(ch) ch.scrollLeft = keep!=null ? keep : ch.scrollWidth;          // open on the newest periods
+  DRAWN=a;
   document.querySelectorAll('#alt button').forEach(b=>b.onclick=()=>{ ALT=b.dataset.e||null; draw(); });
+  document.querySelectorAll('#mB .hit').forEach(r=>r.onclick=()=>{ const i=+r.dataset.i;
+    SEL = (!SEL||SEL[2]) ? [i,i,false] : [Math.min(SEL[0],i), Math.max(SEL[0],i), true]; draw(); });
+  const sx=document.getElementById('selX'); if(sx) sx.onclick=()=>{ SEL=null; draw(); };
 }
 </script></body></html>
 """
