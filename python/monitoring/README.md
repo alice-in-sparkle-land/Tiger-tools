@@ -4,11 +4,33 @@ Python tools that run on the server and produce **one offline HTML report** that
 
 | File | What it does |
 |---|---|
+| `monitor.py` | **One function, `run_monitor(CONFIG)`, for both kinds** below. Write `CONFIG` with the [Monitor Config Builder](../../html/monitor-config-builder/). |
 | `change_monitor.py` | Category columns (status, source, product, …): **counts and shares** by day, week and month. |
 | `risk_ratio_monitor.py` | A default ratio (e.g. fpd30) by segment, **by loans and by distinct clients**, by week and month. Adds a drill-down, top clients and an Explore tab. |
 | `send_report_email.py` | Emails either report: a summary table in the body, and the report zipped as an attachment. |
 
 **On the server**, copy these files next to `sachGiaoKhoa.py`. Each file stands alone: it imports only standard Python, pandas, numpy, PySpark and `sachGiaoKhoa`, so there is nothing else to install or copy. Spark, `replace_sql_var` and `date_fm` come from `sachGiaoKhoa` unless you pass them in.
+
+## monitor.py: one function for both
+
+```python
+from monitor import run_monitor
+CONFIG = {
+    'kind':     'ratio',                    # 'ratio' (default ratio by segment) or 'count' (category counts and shares)
+    'title':    'Risk Ratio Monitor',       # optional
+    'out_path': '/dbfs/FileStore/risk_ratio_monitor.html',   # optional
+    'sources':  [ ... ],                    # the same source dicts as below, for that kind
+    'settings': {'z_th': 2.5},              # optional: only what you change
+}
+run_monitor(CONFIG, dry_run=True)           # print the plan / SQL, run nothing
+r = run_monitor(CONFIG)                     # run
+```
+
+- **`kind: 'count'`** works exactly like `change_monitor.py`, and **`kind: 'ratio'`** exactly like `risk_ratio_monitor.py`. The reports are byte-for-byte the same; the tests check it.
+- **Settings** are the options listed below for that kind (`DEFAULTS['count']`, `DEFAULTS['ratio']`). A setting from the other kind, or an unknown config key, stops with a clear message before anything runs.
+- **Runtime arguments** stay outside `CONFIG`: `spark`, `sql_var`, `replace_sql_var`, `date_fm`, `dry_run`, `stop_on_error`, `now`, `log`. They default to `sachGiaoKhoa` as before.
+- `monitor.py` stands alone like the others: copy only it next to `sachGiaoKhoa.py`. `change_monitor.py` and `risk_ratio_monitor.py` stay until `monitor.py` has run on the server; then they can be removed.
+- `send_report_email.py` works with the result of `run_monitor` too.
 
 ## How a value gets flagged (both monitors)
 
@@ -128,12 +150,15 @@ send_report(r, to=['team@company.com'], smtp_host='smtp.company.com', smtp_user=
 ## Tests
 
 ```bash
-python python/monitoring/tests/test_change_monitor.py       # 36 checks, fake Spark
+python python/monitoring/tests/test_monitor.py              # 9 checks + both suites below again, through run_monitor
+python python/monitoring/tests/test_change_monitor.py       # 35 checks, fake Spark
 python python/monitoring/tests/test_risk_ratio_monitor.py   # 61 checks; Part B needs pyspark + java
 python python/monitoring/tests/test_send_report_email.py    # 20 checks, fake SMTP
 ```
 
 They also pass on Python 3.9, pandas 1.5 and PySpark 3.5.
+
+- **monitor.py:** config checks; the same report as `change_monitor.py` and `risk_ratio_monitor.py`, byte for byte; then both older suites run again with their module swapped for `monitor.py`, every run going through `run_monitor(CONFIG)`.
 
 - **change_monitor** is tested with a fake Spark: planted spikes, drops and NEW values, the incomplete-period cut, a stop at the first failed query, `stop_on_error=False`, bad input and settings.
 - **risk_ratio_monitor:**

@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Monitor Config Builder</title>
+<style>/*CSS*/</style>
+</head>
+<body>
+<div id="banner" class="banner hidden"></div>
+<div class="hero"><img class="scene" alt=""><div class="hero-t"><h1>Monitor Config Builder</h1><p>Set up a monitor here. Copy the <code>CONFIG</code> into your script and call <code>run_monitor(CONFIG)</code>.</p></div></div>
+<main>
+  <div class="lrow"><span><button class="impSet">Import settings</button> <button class="expSet">Export settings</button> <button id="reset">Reset</button></span><label class="muted">Theme <select class="themeSel"></select></label></div>
+  <div class="cols2">
+  <div class="form">
+  <section class="card">
+    <h2>1. Monitor</h2>
+    <div class="seg" id="kind">
+      <button data-kind="ratio">Ratio<small>default ratio by segment (e.g. fpd30)</small></button>
+      <button data-kind="count">Count<small>category counts and shares</small></button>
+    </div>
+    <div class="grid" style="margin-top:10px">
+      <label>Report title<input class="in" data-k="title"></label>
+      <label>Save report to<input class="in" data-k="out_path" placeholder="/dbfs/FileStore/monitor.html"></label>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>2. Sources <span class="muted">(each one is a chip in the report)</span></h2>
+    <p class="hint" id="srcHint"></p>
+    <div id="sources"></div>
+    <button id="addSrc" class="wide">+ Add source</button>
+  </section>
+
+  <section class="card">
+    <h2>3. Settings <span class="muted" id="setCount"></span></h2>
+    <p class="hint">Blank = the default (shown in grey). Only what you change goes into the config.</p>
+    <div id="settings"></div>
+  </section>
+  </div>
+
+  <section class="card out" id="out">
+    <div class="ohead"><h2>Your CONFIG</h2><span class="btns"><button class="primary" id="copy">Copy</button></span></div>
+    <div id="errs"></div>
+    <div class="irow"><label class="muted">Last line <select id="tail" class="in" style="width:auto">
+      <option value="run">r = run_monitor(CONFIG)</option>
+      <option value="dry">run_monitor(CONFIG, dry_run=True)</option>
+      <option value="none">none (CONFIG only)</option></select></label>
+      <label class="chip"><input type="checkbox" id="imp"> add <code>from monitor import run_monitor</code></label></div>
+    <pre id="code"></pre>
+    <p class="hint">Paste it into the script that has <code>monitor.py</code>. Try <code>dry_run=True</code> first: it prints the plan and the SQL and runs nothing.</p>
+  </section>
+  </div>
+  <p class="muted foot">Works offline. Your settings stay in this browser; use Export settings to keep a copy.</p>
+</main>
+<input type="file" id="setIn" accept=".json,application/json" hidden>
+<div id="sheet" class="sheet hidden"><div class="card" id="sheetc"></div></div>
+<script>
+'use strict';
+/*JS*/
+</script>
+</body>
+</html>
