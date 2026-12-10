@@ -1311,7 +1311,7 @@ def run_segment_monitor(config, spark=None, sql_var=None, replace_sql_var=None, 
     top = al.head(cfg['max_alarms'])
     if len(al) > len(top):
         log(f"  only the strongest {len(top)} of {len(al)} alarms are analysed (max_alarms)")
-    conc, drills, without, wk_ent = {}, {}, {}, {}
+    conc, drills, without, wk_ent, raw_few = {}, {}, {}, {}, {}
     mby = {m['name']: m for m in metrics}
     k = len(plan)
     for t in tfs:
@@ -1362,6 +1362,7 @@ def run_segment_monitor(config, spark=None, sql_var=None, replace_sql_var=None, 
                     info[e]['few'] = {'ids': [_mask(x, cfg['mask_entities']) for x in few['ids']],
                                       'share': _round(few['share'], 4), 'vid': vid}
                     variants += [{'_vid': vid, '_sn': a['_sn'], '_sv': a['_sv'], 'ent': e, '_ev': x} for x in few['ids']]
+                    raw_few[(a['akey'], e)] = list(few['ids'])
             conc[a['akey']] = info
         if ents:
             k += 1
@@ -1523,6 +1524,7 @@ def run_segment_monitor(config, spark=None, sql_var=None, replace_sql_var=None, 
                             for ev, r in ex_.head(cfg['conc_list']).iterrows()] if tot > 0 else []
                     d = {'top': top_, 'few': None}
                     if cc['few']:
+                        raw_few[(f"combo|{row['metric']}|{combo_label(row['combo'])}", e)] = list(cc['few']['ids'])
                         d['few'] = {'ids': [_mask(x, cfg['mask_entities']) for x in cc['few']['ids']],
                                     'share': _round(cc['few']['share'], 4), 'vid': None}
                         d['without'] = cc['without']
@@ -1536,6 +1538,7 @@ def run_segment_monitor(config, spark=None, sql_var=None, replace_sql_var=None, 
                         best = cand if best is None or cand < best else best
                 lab_ = combo_label(row['combo'])
                 akey = f"combo|{row['metric']}|{lab_}"
+                raw_few[('pairs', akey)] = list(row['combo'])
                 same = cs_all[cs_all['combo'].map(lambda x: x == row['combo'])]
                 combo_recs.append({
                     'akey': akey, 'timeframe': ct['name'], 'tf_type': 'combo', 'metric': row['metric'],
@@ -1620,8 +1623,95 @@ def run_segment_monitor(config, spark=None, sql_var=None, replace_sql_var=None, 
         combos_df['label'] = [lab_by.get(c + '|' + m_, {}).get('label') for c, m_ in zip(combos_df['combination'], combos_df['metric'])]
         combos_df['entities'] = [lab_by.get(c + '|' + m_, {}).get('entities') for c, m_ in zip(combos_df['combination'], combos_df['metric'])]
         combos_df = combos_df.sort_values(['shown', 'impact_excess'], ascending=[False, False]).reset_index(drop=True)
-    result.update(ok=True, alarms=alarms.reset_index(drop=True), scored=scored_out, combos=combos_df)
+    keys = alarm_keys(config, segs, tfs, metrics, al, combo_recs, cb, as_of, conc, raw_few)
+    result.update(ok=True, alarms=alarms.reset_index(drop=True), scored=scored_out, combos=combos_df, alarm_keys=keys)
     return result
+
+
+def _sql_lit(v):
+    """A Spark SQL string literal."""
+    return "'" + str(v).replace('\\', '\\\\').replace("'", "\\'") + "'"
+
+
+def _cond_sql(s):
+    """A 0/1 column name -> 'col = 1'; anything else is already a condition."""
+    return f'{s} = 1' if _IDENT.match(s) else f'({s})'
+
+
+def alarm_keys(config, segs, tfs, metrics, al, combo_recs, cb, as_of, conc, raw_few):
+    """One row per alarm and per shown combination, ready to join back to the data:
+    one column per segment / combination column, date_from / date_to, the numbers, and SQL:
+      join_sql   t = your data, a = this table:  t.col = a.col and ... and to_date(t.<date>) between a.date_from and a.date_to
+      where_sql  the rows behind the alarm, values filled in
+      flag_sql   the metric's own condition (only its flagged / counted rows)
+      few_sql    the entities it is driven by, when 'Driven by few'"""
+    dc = config['date_col']
+    by_tf = {t['name']: t for t in tfs}
+    mby = {m['name']: m for m in metrics}
+    seg_cols = {sp['name']: sp['cols'] for sp in segs}
+    all_cols = list(dict.fromkeys([c for sp in segs for c in sp['cols']] + ((cb or {}).get('cols') or [])))
+    lab = lambda c: c.split('.')[-1]
+
+    def flag_sql(m):
+        parts = [f"({m['where']})"] if m.get('where') else []
+        if m['type'] == 'rate':
+            if m.get('base'):
+                parts.append(_cond_sql(m['base']))
+            parts.append(_cond_sql(m['flag']))
+        elif m['type'] in ('sum', 'mean'):
+            parts.append(f"{m['col']} is not null")
+        return ' and '.join(parts) or None
+
+    def where_join(pairs, d0, d1):
+        w = [(f'{c} is null' if v == '(null)' else f'{c} = {_sql_lit(v)}') for c, v in pairs]
+        w.append(f"to_date({dc}) between '{d0:%Y-%m-%d}' and '{d1:%Y-%m-%d}'")
+        j = [f't.{c} = a.{lab(c)}' for c, _ in pairs] + [f'to_date(t.{dc}) between a.date_from and a.date_to']
+        return ' and '.join(w), ' and '.join(j)
+
+    def few_sql(akey, label, driven_by):
+        if label != 'few' or not driven_by or (akey, driven_by) not in raw_few:
+            return None
+        return f"{driven_by} in ({', '.join(_sql_lit(x) for x in raw_few[(akey, driven_by)])})"
+
+    rows = []
+    for k, (_, a) in enumerate(al.iterrows(), 1):
+        t = by_tf[a['timeframe']]
+        if t['type'] == 'calendar':
+            d0 = a['period']
+            d1 = _shift(d0, t['gran'], 1) - pd.Timedelta(days=1)
+        else:
+            d0, d1 = _windows(t, as_of)[0]
+        cols = seg_cols[a['_sn']]
+        vals = str(a['_sv']).split(' | ', len(cols) - 1) if len(cols) > 1 else [str(a['_sv'])]
+        pairs = list(zip(cols, vals))
+        where, join = where_join(pairs, d0, d1)
+        r = {'alarm_id': f'A{k:04d}', 'kind': 'alarm', 'timeframe': a['timeframe'], 'metric': a['metric'], 'unit': a['unit'],
+             'stat': a['stat'], 'test': a['test'], 'segment': a['_sn'], 'value_of_segment': a['_sv']}
+        r.update({lab(c): None for c in all_cols})
+        r.update({lab(c): v for c, v in pairs})
+        r.update({'date_from': d0.date(), 'date_to': d1.date(), 'value': a['value'], 'base': a['base'], 'z': a['z'],
+                  'q': a['q'], 'or': a['or'], 'impact': a['impact'], 'impact_excess': a['impact_excess'],
+                  'label': a['label'], 'driven_by': a['driven_by'], 'entities': a['entities'],
+                  'join_sql': join, 'where_sql': where, 'flag_sql': flag_sql(mby[a['metric']]),
+                  'few_sql': few_sql(a['akey'], a['label'], a['driven_by'])})
+        rows.append(r)
+    if cb:
+        d0, d1 = _windows(combo_tf(cb), as_of)[0]
+        for k, c in enumerate(combo_recs, 1):
+            pairs = raw_few[('pairs', c['akey'])]
+            where, join = where_join(pairs, d0, d1)
+            r = {'alarm_id': f'C{k:04d}', 'kind': 'combination', 'timeframe': c['timeframe'], 'metric': c['metric'],
+                 'unit': 'rows', 'stat': c['stat'], 'test': 'fisher', 'segment': '+'.join(lab(p[0]) for p in pairs),
+                 'value_of_segment': c['val']}
+            r.update({lab(x): None for x in all_cols})
+            r.update({lab(x): v for x, v in pairs})
+            r.update({'date_from': d0.date(), 'date_to': d1.date(), 'value': c['value'], 'base': c['base'], 'z': c['z'],
+                      'q': c['q'], 'or': c['or'], 'impact': c['impact'], 'impact_excess': c['impact_excess'],
+                      'label': c['label'], 'driven_by': c['driven_by'], 'entities': c['entities'],
+                      'join_sql': join, 'where_sql': where, 'flag_sql': flag_sql(mby[c['metric']]),
+                      'few_sql': few_sql(c['akey'], c['label'], c['driven_by'])})
+            rows.append(r)
+    return pd.DataFrame(rows)
 
 
 def _gran_of(tfs, name):

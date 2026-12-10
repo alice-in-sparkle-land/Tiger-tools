@@ -299,6 +299,35 @@ if SparkSession is not None:
     ok('combinations: its panel data has every metric, the entities, and the hidden broader ones',
        {x['metric'] for x in pc1['all_metrics']} >= {'bad_rule', 'repeat', 'hot_model', 'susp'} and pc1['conc']['client_id']['top'] is not None
        and 'province = Tay Ninh · model = iphone17_orange' in pc1['hidden_below'])
+    # alarm_keys: SQL that finds the rows again
+    K = r['alarm_keys']
+    kw = K[(K['kind'] == 'alarm') & (K['segment'] == 'channel+region') & (K['value_of_segment'] == 'web | central')
+           & (K['timeframe'] == 'weekly') & (K['metric'] == 'susp') & (K['unit'] == 'rows')]
+    ok('keys: one row per alarm and shown combination, a column per segment / combination column, dates, SQL',
+       len(K) == len(al) + len(P['combos']) and {'channel', 'region', 'product', 'age_band', 'province', 'model', 'date_from', 'date_to',
+                                                 'join_sql', 'where_sql', 'flag_sql', 'few_sql', 'alarm_id'} <= set(K.columns)
+       and len(kw) == 1 and kw['channel'].iloc[0] == 'web' and kw['region'].iloc[0] == 'central' and pd.isna(kw['product'].iloc[0]),
+       (len(K), len(al), len(P['combos']), sorted(K.columns), len(kw)))
+    kr = kw.iloc[0]
+    ok('keys: where_sql / join_sql / few_sql read as intended',
+       kr['where_sql'] == "channel = 'web' and region = 'central' and to_date(txn_date) between '2026-10-19' and '2026-10-25'"
+       and kr['join_sql'] == 't.channel = a.channel and t.region = a.region and to_date(t.txn_date) between a.date_from and a.date_to'
+       and kr['flag_sql'] == 'f_susp = 1' and kr['few_sql'] == "seller_id in ('S_BAD')", kr[['where_sql', 'join_sql', 'flag_sql', 'few_sql']].to_dict())
+    al_w = al[al['akey'] == '|'.join(['weekly', 'susp', 'rows', 'channel+region', 'web | central'])].iloc[0]
+    n_all, n_flag = spark.sql(f"select count(*), sum(case when {kr['flag_sql']} then 1 else 0 end) from txn_test where {kr['where_sql']}").first()
+    ok('keys: where_sql on the data gives exactly the alarm\'s rows and flags', (n_all, n_flag) == (al_w['den'], al_w['num']),
+       ((n_all, n_flag), (al_w['den'], al_w['num'])))
+    spark.createDataFrame(K[['alarm_id', 'channel', 'region', 'date_from', 'date_to']].astype({'channel': str, 'region': str})).createOrReplaceTempView('keys_test')
+    n_join = spark.sql(f"select count(*) from txn_test t join (select * from keys_test where alarm_id = '{kr['alarm_id']}') a on {kr['join_sql']}").first()[0]
+    n_few = spark.sql(f"select count(*) from txn_test where {kr['where_sql']} and {kr['flag_sql']} and {kr['few_sql']}").first()[0]
+    sb = D[(D.seller_id == 'S_BAD') & (D.channel == 'web') & (D.region == 'central') & (D.f_susp == 1)
+           & (D.txn_date >= '2026-10-19') & (D.txn_date <= '2026-10-25')]
+    ok('keys: join_sql gives the same rows; few_sql picks the driver\'s flagged rows (= plain pandas)',
+       n_join == n_all and n_few == len(sb) > 0, (n_join, n_all, n_few, len(sb)))
+    kc = K[K['kind'] == 'combination'].iloc[0]
+    n_c, n_cf = spark.sql(f"select count(*), sum(case when {kc['flag_sql']} then 1 else 0 end) from txn_test where {kc['where_sql']}").first()
+    ok('keys: the top combination\'s where_sql gives its rows and flags', kc['age_band'] == '50+' and (n_c, n_cf) == (first['a'] + first['b'], first['a']),
+       (kc['where_sql'], (n_c, n_cf), (first['a'] + first['b'], first['a'])))
     ok('report: offline (no http/https, no fetch)', not re.search(r'(src|href)=["\']https?:', H) and 'fetch(' not in H)
 
     # as of 2 months ago

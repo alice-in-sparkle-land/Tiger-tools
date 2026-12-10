@@ -50,6 +50,27 @@ r = run_segment_monitor(CONFIG)              # r['alarms'] DataFrame, r['scored'
 
 **Only increases are flagged.** Every segment value × metric × unit × timeframe is one test.
 
+**Joining back to your data: `r['alarm_keys']`** (pandas) has one row per alarm (`A0001`, …) and per shown combination (`C0001`, …):
+- one column per segment / combination column, with the value, empty when not part of that alarm;
+- `date_from` / `date_to`: the scored period, or the recent window;
+- the numbers: value, base, z, q, or, impact, impact_excess;
+- label, driven_by, entities;
+- four SQL columns built from your CONFIG:
+
+| Column | Example | Use |
+|---|---|---|
+| `join_sql` | `t.channel = a.channel and t.region = a.region and to_date(t.txn_date) between a.date_from and a.date_to` | join this table (`a`) to your data (`t`) |
+| `where_sql` | `channel = 'web' and region = 'central' and to_date(txn_date) between '2026-10-19' and '2026-10-25'` | the rows behind the alarm; a `(null)` value becomes `col is null` |
+| `flag_sql` | `f_susp = 1` (rate: where + base + flag; count: its where; sum / mean: col is not null) | add it for only the flagged / counted rows |
+| `few_sql` | `seller_id in ('S_BAD')` | when "Driven by few": the driver's rows (real ids even with `mask_entities`) |
+
+```python
+k = r['alarm_keys'].iloc[0]
+spark.sql(f"select * from your_table where {k.where_sql} and {k.flag_sql}")
+```
+
+A multi-column segment's value is split back on " | ", so values containing " | " can't be split correctly. Combinations keep their own pairs.
+
 | Metric `type` | Keys | Calendar (z) | Rolling | Peers |
 |---|---|---|---|---|
 | `count` | `where` (optional SQL filter), `units` | volume and **share of its column** | Fisher on the share of its column, recent vs base | – |
@@ -242,7 +263,7 @@ send_report(r, to=['team@company.com'], smtp_host='smtp.company.com', smtp_user=
 ## Tests
 
 ```bash
-python python/monitoring/tests/test_segment_monitor.py      # 65 checks; needs pyspark + java (planted cases on a local Spark)
+python python/monitoring/tests/test_segment_monitor.py      # 70 checks; needs pyspark + java (planted cases on a local Spark)
 python python/monitoring/tests/test_monitor.py              # 9 checks + both suites below again, through run_monitor
 python python/monitoring/tests/test_change_monitor.py       # 35 checks, fake Spark
 python python/monitoring/tests/test_risk_ratio_monitor.py   # 61 checks; Part B needs pyspark + java

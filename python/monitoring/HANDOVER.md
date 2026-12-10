@@ -60,6 +60,17 @@ The handover doc for the ratio monitor's details (settings, Spark steps, what th
 
 ## Change log
 
+### 10 Dec 2026: alarm_keys, to join back to the data
+
+**The user's words:** "And I want to output a df having the detail of this. Like I may want to join back to my original data for another dashboard". Then: "Well, I want to have a column that have the explicit code on joining. For example, the result table will return me the region. The column will have the join like region equal to region, because I will declare we have the columns declared in the config, right? And the next column will be basically the where condition, where column equal to and the date between day from and day to, if you get what I mean." "Does that make sense?"
+
+**Questions and answers:** asked whether to use aliases `t` (your data) and `a` (the alarm table), whether to add separate `flag_sql` and `few_sql` columns, and whether to return it as `r['alarm_keys']`, a pandas DataFrame: "Yep, okay. Pandas data frame is fine."
+
+**What was built:**
+- `alarm_keys()` gives `r['alarm_keys']`: one row per alarm and per shown combination, with one column per segment / combination column, `date_from` / `date_to`, the numbers, and `join_sql`, `where_sql`, `flag_sql`, `few_sql`.
+- The real ids of the "few" groups are kept apart from the (possibly hashed) report.
+- Tests run each SQL on Spark: `where_sql` gives the alarm's exact rows and flags, `join_sql` the same rows, `few_sql` the driver's rows. 70 checks.
+
 ### 10 Dec 2026: the panel chart, storytelling with data
 
 **The user's words:** "Okay. This is related to how the chart show. Can you apply story telling with data principles to the chart?"
