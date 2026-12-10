@@ -353,10 +353,12 @@ if SparkSession is not None:
                    and has_alt and pg.locator('.ch path.alt').count() == 1 and not errs, (n_cards, n_few, int((al['label'] == 'few').sum()), has_alt, pg.locator('.ch path.alt').count(), errs[:2]))
                 ok(f'browser {w}px: no sideways scroll', not pg.evaluate('document.documentElement.scrollWidth > window.innerWidth'))
                 pg.screenshot(path=os.path.join(TMP, f'panel_{w}.png'), full_page=True)
-                ok(f'browser {w}px: the chart opens on the newest periods, and says "before -> without"',
+                ok(f'browser {w}px: the chart opens on the newest periods; takeaway title, no grid, normal band, numbers on the chart',
                    pg.evaluate("document.querySelector('#mB .ch').scrollLeft") >= pg.evaluate("document.querySelector('#mB .ch').scrollWidth - document.querySelector('#mB .ch').clientWidth - 2")
                    and (w > 900 or pg.evaluate("document.querySelector('#mB .ch').scrollLeft") > 0)
-                   and '→' in pg.inner_text('#mB .altc') and 'without C_777' in pg.inner_text('#mB .altc'), pg.inner_text('#mB .altc') if pg.locator('#mB .altc').count() else '')
+                   and 'jumped to' in pg.inner_text('#mB .tk') and 'Without client C_777' in pg.inner_text('#mB .tk')
+                   and pg.locator('#mB .ch .grid').count() == 0 and pg.locator('#mB .ch .band').count() == 1
+                   and 'z ' in pg.inner_text('#mB .ch'), pg.inner_text('#mB .tk') if pg.locator('#mB .tk').count() else '')
                 # pick the last week, then a range in August
                 n_p = pg.evaluate("CUR.series.p.length")
                 pg.evaluate(f"document.querySelector('#mB .hit[data-i=\"{n_p - 1}\"]').dispatchEvent(new MouseEvent('click', {{bubbles: true}}))"); pg.wait_for_timeout(80)

@@ -1796,11 +1796,15 @@ padding:20px 10px;overflow-y:auto;z-index:50}.ov[hidden]{display:none}
 .seg{display:inline-flex;border:1px solid var(--bd);border-radius:7px;overflow:hidden;margin:4px 0 6px}
 .seg button{border:0;background:var(--card);color:var(--mut);padding:5px 10px;font:inherit;font-weight:600;cursor:pointer}
 .seg button.on{background:var(--fg);color:var(--bg)}
-.ch{overflow-x:auto}.ch svg{display:block;min-width:520px;width:100%;height:auto}
-.ch .ax{font-size:10px;fill:var(--mut)}.ch .grid{stroke:var(--bd)}.ch .base{stroke:var(--mut);stroke-dasharray:4 3}
-.ch .hi{stroke:var(--up);stroke-dasharray:4 3}.ch .ser{fill:none;stroke:var(--ln);stroke-width:1.6}
+.ch{overflow-x:auto;margin:4px 0}.ch svg{display:block;width:100%;height:auto}
+.tk{font-size:14px;line-height:1.45;margin:2px 0 6px}.tk b{color:var(--up)}
+.ch .band{fill:var(--fg);opacity:.07}.ch .bandl{font-size:12px;fill:var(--mut)}
+.ch .serr{fill:none;stroke:var(--up);stroke-width:2.4}.ch .rp{fill:var(--up)}.ch .hp{fill:var(--mut)}
+.ch .vl{font-size:12px;fill:var(--mut)}.ch .rl{font-size:12px;fill:var(--up)}.ch .altl{font-size:12px;fill:var(--alt);font-weight:600}
+.ch .ax{font-size:12px;fill:var(--mut)}.ch .grid{stroke:var(--bd)}.ch .base{stroke:var(--mut);stroke-dasharray:4 3}
+.ch .hi{stroke:var(--up);stroke-dasharray:4 3}.ch .ser{fill:none;stroke:var(--mut);stroke-width:1.6;opacity:.8}
 .ch .alt{fill:none;stroke:var(--alt);stroke-width:1.6;stroke-dasharray:5 3}.ch .rec{fill:var(--rec)}
-.ch .pt{fill:var(--up)}.ch .zl{font-size:10px;font-weight:700;fill:var(--up)}
+.ch .pt{fill:var(--up)}.ch .zl{font-size:13px;font-weight:700;fill:var(--up)}
 .leg{display:flex;flex-wrap:wrap;gap:10px;color:var(--mut);font-size:11px}
 .leg i{display:inline-block;width:16px;height:0;border-top:2px solid var(--ln);vertical-align:middle;margin-right:4px}
 .leg i.d{border-top-style:dashed;border-color:var(--mut)}.leg i.h{border-top-style:dashed;border-color:var(--up)}.leg i.a{border-top-style:dashed;border-color:var(--alt)}
@@ -1966,29 +1970,66 @@ function evidence0(a, box){
     `<div style="grid-column:1/-1"><div class="wrap"><table><tr><th></th><th class="num">${what[0]}</th><th class="num">${what[1]}</th></tr>
     <tr><td>${r1}</td><td class="num">${fN(a.a)}</td><td class="num">${fN(a.b)}</td></tr><tr><td>${r2}</td><td class="num">${fN(a.c)}</td><td class="num">${fN(a.d)}</td></tr></table></div></div>`;
 }
+const MON=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+function pdate(p){ const m=String(p).match(/(\d{4})-(\d{2})(?:-(\d{2}))?/); return m ? {y:+m[1], m:+m[2]-1, d:m[3]?+m[3]:1} : null; }
 function chart(a, alt, sel){
+  // storytelling: no grid, no y-axis; grey history, orange scored periods; a soft band = the normal range;
+  // numbers only where they matter (alarm, scored periods, highest and lowest of the history)
   const s=a.series; if(!s) return '';
-  const n=s.p.length, W=760, H=230, L=50, R=16, T=14, B=34, pw=W-L-R, ph=H-T-B;
-  const i0 = Math.max(0, n-s.rec-1);                 // the "without" line: the scored periods and the one before
-  const altv = alt ? alt.v.map((v,i)=>i>=i0?v:null) : null;
+  const n=s.p.length, rec=s.rec, W=Math.max(560, n*26), H=270, L=14, R=96, T=30, B=30, pw=W-L-R, ph=H-T-B;
+  const i0 = Math.max(0, n-rec-1);
+  // the "without" line only where it differs from the line (plus the point before, to join it)
+  const dif = alt ? alt.v.map((v,i)=>i>=i0 && v!=null && (s.v[i]==null || Math.abs(v-s.v[i])>1e-12)) : null;
+  const altv = alt ? alt.v.map((v,i)=>(dif[i]||dif[i+1])&&i>=i0?v:null) : null;
+  const lo = s.mu!=null&&s.sd!=null ? Math.max(0, s.mu-2*s.sd) : null, hi = s.mu!=null&&s.sd!=null ? s.mu+2*s.sd : null;
   const vals=s.v.concat(altv||[]).filter(v=>v!=null); if(!vals.length) return '';
-  const hi = s.mu!=null&&s.sd!=null ? s.mu+2*s.sd : null;
-  let y0=0, y1=Math.max(...vals, hi||0)*1.1||1;
+  const vmin=Math.min(...vals, lo!=null?lo:Infinity), vmax=Math.max(...vals, hi!=null?hi:-Infinity), pad=(vmax-vmin||vmax||1)*0.15;
+  const y0=Math.max(0, vmin-pad), y1=vmax+pad;               // a line chart: the scale follows the data
   const st=pw/(n-1||1), x=i=>L+(n<2?pw/2:i*st), y=v=>T+ph-(v-y0)/(y1-y0)*ph;
-  const fmt = v => isPct(a) ? (v*100).toFixed(y1<0.1?1:0)+'%' : fN(v);
-  let h=`<svg viewBox="0 0 ${W} ${H}">`;
-  h+=`<rect class="rec" x="${x(n-s.rec)-st/2}" y="${T}" width="${st*s.rec}" height="${ph}"/>`;
+  const f = v => isPct(a) ? (v*100).toFixed(v<0.1?1:0)+'%' : fN(v);
+  let h=`<svg viewBox="0 0 ${W} ${H}" style="min-width:${W}px">`;
+  const right=[];                                             // labels in the right margin, kept apart below
+  if(hi!=null){ h+=`<rect class="band" x="${L}" y="${y(hi)}" width="${pw}" height="${Math.max(1,y(lo)-y(hi))}"/>`;
+    right.push({y:y(hi)+4, cls:'bandl', t:`normal ≤ ${f(hi)}`}); }
   if(sel) h+=`<rect class="selb" x="${x(sel[0])-st/2}" y="${T}" width="${st*(sel[1]-sel[0]+1)}" height="${ph}"/>`;
-  for(let k=0;k<=4;k++){ const v=y0+(y1-y0)*k/4; h+=`<line class="grid" x1="${L}" x2="${W-R}" y1="${y(v)}" y2="${y(v)}"/><text class="ax" x="${L-6}" y="${y(v)+3}" text-anchor="end">${fmt(v)}</text>`; }
-  const step=Math.max(1,Math.ceil(n/8)); for(let i=0;i<n;i+=step) h+=`<text class="ax" x="${x(i)}" y="${H-12}" text-anchor="middle">${esc(s.p[i].replace('wk ',''))}</text>`;
-  if(s.mu!=null) h+=`<line class="base" x1="${L}" x2="${W-R}" y1="${y(s.mu)}" y2="${y(s.mu)}"/>`;
-  if(hi!=null) h+=`<line class="hi" x1="${L}" x2="${W-R}" y1="${y(hi)}" y2="${y(hi)}"/>`;
-  const path=(v,cls)=>{ let d='',pen=false; v.forEach((q,i)=>{ if(q==null){pen=false;return;} d+=(pen?'L':'M')+x(i).toFixed(1)+' '+y(q).toFixed(1); pen=true; }); return `<path class="${cls}" d="${d}"/>`; };
+  // x: month names where the month changes
+  let last=null; s.p.forEach((p,i)=>{ const d=pdate(p); if(!d) return; const k=d.y*12+d.m;
+    if(k!==last){ h+=`<text class="ax" x="${x(i)}" y="${H-10}" text-anchor="${x(i)<L+24?'start':'middle'}">${MON[d.m]}${d.m===0||last===null?" '"+String(d.y).slice(2):''}</text>`; last=k; } });
+  const path=(v,cls)=>{ let d='',pen=false; v.forEach((q,i)=>{ if(q==null){pen=false;return;} d+=(pen?'L':'M')+x(i).toFixed(1)+' '+y(q).toFixed(1); pen=true; }); return d?`<path class="${cls}" d="${d}"/>`:''; };
   h+=path(s.v,'ser');
-  if(altv){ h+=path(altv,'alt'); altv.forEach((v,i)=>{ if(v!=null) h+=`<circle class="altp" cx="${x(i)}" cy="${y(v)}" r="3"/>`; }); }
-  const ai=s.p.indexOf(a.period); if(ai>=0&&s.v[ai]!=null) h+=`<circle class="pt" cx="${x(ai)}" cy="${y(s.v[ai])}" r="4"/><text class="zl" x="${x(ai)}" y="${y(s.v[ai])-8}" text-anchor="middle">z ${a.z>=99?'∞':a.z.toFixed(1)}</text>`;
-  if(a.weeks) for(let i=0;i<n;i++) h+=`<rect class="hit" data-i="${i}" x="${x(i)-st/2}" y="${T}" width="${st}" height="${ph}"><title>${esc(s.p[i])}</title></rect>`;
+  h+=path(s.v.map((v,i)=>i>=i0?v:null),'serr');
+  if(altv){ h+=path(altv,'alt'); altv.forEach((v,i)=>{ if(v!=null&&i>=n-rec) h+=`<circle class="altp" cx="${x(i)}" cy="${y(v)}" r="3"/>`; }); }
+  // numbers where they matter
+  const lab=(i,v,cls,dy)=>`<text class="${cls}" x="${x(i)}" y="${y(v)+dy}" text-anchor="middle">${f(v)}</text>`;
+  const hist=[...Array(n-rec).keys()].filter(i=>s.v[i]!=null);
+  if(hist.length){ const imax=hist.reduce((p,i)=>s.v[i]>s.v[p]?i:p,hist[0]), imin=hist.reduce((p,i)=>s.v[i]<s.v[p]?i:p,hist[0]);
+    h+=`<circle class="hp" cx="${x(imax)}" cy="${y(s.v[imax])}" r="2.5"/>`+lab(imax,s.v[imax],'vl',-8);
+    if(imin!==imax) h+=`<circle class="hp" cx="${x(imin)}" cy="${y(s.v[imin])}" r="2.5"/>`+lab(imin,s.v[imin],'vl',15); }
+  const ai=s.p.indexOf(a.period);
+  for(let i=n-rec;i<n;i++){ const v=s.v[i]; if(v==null) continue;
+    if(i===ai) h+=`<circle class="pt" cx="${x(i)}" cy="${y(v)}" r="5"/><text class="zl" x="${x(i)}" y="${y(v)-11}" text-anchor="middle">${f(v)} · z ${a.z>=99?'∞':a.z.toFixed(1)}</text>`;
+    else { const pv=s.v[i-1], nv=s.v[i+1], dip=(pv==null||v<pv)&&(nv==null||v<nv);   // a dip: label below the dot
+      h+=`<circle class="rp" cx="${x(i)}" cy="${y(v)}" r="3"/>`+lab(i,v,'rl',dip?18:-8); } }
+  if(alt && ai>=0 && alt.v[ai]!=null){ const ye = altv[n-1]!=null ? altv[n-1] : alt.v[ai];
+    if(altv[ai]==null) h+=`<circle class="altp" cx="${x(ai)}" cy="${y(alt.v[ai])}" r="3"/>`;
+    right.push({y:y(ye)+4, cls:'altl', t:`without ${f(alt.v[ai])}`}); }
+  right.sort((p,q)=>p.y-q.y);
+  for(let k=1;k<right.length;k++) if(right[k].y-right[k-1].y<15) right[k].y=right[k-1].y+15;
+  right.forEach(r=>{ h+=`<text class="${r.cls}" x="${W-R+8}" y="${r.y}">${r.t}</text>`; });
+  if(a.weeks) for(let i=0;i<n;i++) h+=`<rect class="hit" data-i="${i}" x="${x(i)-st/2}" y="${T}" width="${st}" height="${ph}"><title>${esc(s.p[i])}: ${s.v[i]==null?'thin':f(s.v[i])}</title></rect>`;
   return h+'</svg>';
+}
+function takeaway(a, altKey){
+  // one sentence with the point of the chart
+  const C=a.conc||{}, s=a.series, ai=s?s.p.indexOf(a.period):-1;
+  const what = `${esc(a.metric)}${esc(unitL(a.unit))}${a.stat==='share'?' share':''} in ${esc(a.seg)} = ${esc(a.val)}`;
+  const x = a.base>0 ? ` ${(a.value/a.base).toFixed(1)}× normal (${fV(a,a.base)})` : ` up from ${fV(a,a.base)}`;
+  let t = `${what} jumped to <b>${fV(a,a.value)}</b> in ${esc(a.period)},${x}.`;
+  const key = altKey || (a.label==='few' ? a.driven_by : null);
+  if(key && C[key] && C[key].series && ai>=0){ const w=C[key].series.v[ai], hi = s.mu!=null&&s.sd!=null ? s.mu+2*s.sd : null;
+    t += ` Without ${esc(key==='client_id'||key==='seller_id'?key.replace('_id',''):key)} ${esc(C[key].few.ids.join(', '))} it's <b>${fV(a,w)}</b>${hi!=null&&w!=null&&w<=hi?', back to normal':''}.`; }
+  else if(a.label==='broad') t += ' Broad: no small group of entities explains it.';
+  return t;
 }
 // ---- a period picked on the chart: what drove it (descriptive, no re-test) ----
 let SEL=null;                                        // [from, to, done]
@@ -2052,10 +2093,11 @@ function draw(){
     const alts = ents.filter(e=>C[e].series);
     h+='<h3>History</h3>';
     if(alts.length) h+=`<div class="seg" id="alt"><button data-e="" class="${!ALT?'on':''}">All</button>`+alts.map(e=>`<button data-e="${esc(e)}" class="${ALT===e?'on':''}">Without top ${esc(e)}</button>`).join('')+'</div>';
-    if(ALT){ const al=C[ALT].series.v, s=a.series, ai=s.p.indexOf(a.period), same=s.v.slice(0,s.p.length-s.rec).every((v,i)=>v==null?al[i]==null:al[i]!=null&&Math.abs(v-al[i])<1e-9);
-      h+=`<div class="altc">${esc(a.period)}: <b>${fV(a,s.v[ai])}</b> → <b>${fV(a,al[ai])}</b> without ${esc(C[ALT].few.ids.join(', '))}.${same?' Before the scored periods the line is the same without them.':''}</div>`; }
-    if(a.weeks) h+=`<div class="sub">Tap a week on the chart to see what drove it; tap a second week for a range.</div>`;
-    h+=`<div class="ch">${chart(a, ALT?C[ALT].series:null, SEL)}</div><div class="leg"><span><i></i>${esc(a.metric)}</span><span><i class="d"></i>baseline mean</span><span><i class="h"></i>+2σ</span>${ALT?'<span><i class="a"></i>without '+esc(C[ALT].few.ids.join(', '))+'</span>':''}<span>shaded = scored periods</span>${SEL?'<span><i class="s"></i>picked</span>':''}</div>`;
+    h+=`<div class="tk">${takeaway(a, ALT)}</div>`;
+    if(ALT){ const al=C[ALT].series.v, s=a.series, same=s.v.slice(0,s.p.length-s.rec).every((v,i)=>v==null?al[i]==null:al[i]!=null&&Math.abs(v-al[i])<1e-9);
+      h+=`<div class="altc">Blue: without ${esc(C[ALT].few.ids.join(', '))}.${same?' Before the scored periods the line is the same without them.':''}</div>`; }
+    h+=`<div class="ch">${chart(a, ALT?C[ALT].series:null, SEL)}</div>`;
+    h+=`<div class="sub">Grey band = normal range (up to the alarm level). Orange = the scored periods.${a.weeks?' Tap a week to see what drove it; tap a second week for a range.':''}</div>`;
     h+=selHtml(a);
   }
   ents.forEach(e=>{ const d=C[e];

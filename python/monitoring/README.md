@@ -86,7 +86,13 @@ The report gets a live **"Min impact ___ M"** box. It hides alarms and combinati
 **The report** (offline, plain): what was tested, counts of broad and driven-by-few alarms, filters (timeframe, metric, label, search) and the alarms, strongest first. Click one for:
 - the evidence: value vs baseline, z, or the 2×2 table with p, q and odds ratio;
 - the verdict;
-- the history chart, which opens on the newest periods, with **"Without top …"** lines over the scored periods and a caption such as "wk 2026-10-19: 5.0% → 1.2% without S_BAD";
+- the history chart, drawn the storytelling-with-data way:
+  - a **takeaway title**, e.g. "susp in web | central jumped to 4.47% in wk 2026-10-19, 2.1× normal (2.10%). Without seller S_BAD it's 1.16%, back to normal.";
+  - no grid and no y-axis, with the normal range as a soft grey band up to the alarm level;
+  - the history in grey and the scored periods in orange;
+  - numbers only at the alarm point (with z), the scored periods and the history's highest and lowest;
+  - a blue **"Without top …"** line only where it differs, labelled at its end;
+  - month names on the x-axis, opening on the newest periods;
 - **tap a week (then a second week for a range)** to see what drove any period in the history: the value vs the other periods, who holds the rise (among the top entities of each period, against their own other periods) and the sub-segments. This is descriptive only: for a test and a verdict on an old period, run again with `as_of` just after it;
 - per entity column, who holds the excess;
 - the drill-down by the other segment columns.

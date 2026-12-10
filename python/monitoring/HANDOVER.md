@@ -60,6 +60,30 @@ The handover doc for the ratio monitor's details (settings, Spark steps, what th
 
 ## Change log
 
+### 10 Dec 2026: the panel chart, storytelling with data
+
+**The user's words:** "Okay. This is related to how the chart show. Can you apply story telling with data principles to the chart?"
+
+**Questions and answers:**
+1. Which charts: the segment_monitor panel chart (recommended), or also the older reports?
+2. Show the normal range as a band up to the alarm level?
+3. Use a takeaway sentence as the title?
+
+Answer: "1 recommend ok. 2. Ok. 3ok. Remove the grid, remove the y axis label. Place the raw number in the chart." Then asked whether "raw number" means the value at every point, the counts (e.g. 9/180), or values at key points only: "3".
+
+**What was built:** in `segment_monitor.py`'s report (`chart`, `takeaway`):
+- a takeaway title;
+- no grid and no y-axis;
+- the normal band (mean ± 2σ, from 0);
+- grey history and orange scored periods;
+- values at the alarm (with z), the scored periods and the history's highest and lowest; a dip's label sits below its dot;
+- the "without" line only where it differs, labelled in the right margin with collision spacing;
+- the scale follows the data;
+- month names on the x-axis;
+- bigger text.
+
+65 checks.
+
 ### 10 Dec 2026: fraud metrics compared, impact filter, top-impact combinations, Segment mode in the Config Builder
 
 **The user's words:** "Okay. So think about my needs for improvement: for count, currently we are using only one metric, right? If i want to check if any fraud happened, count all appl doesn't bring much value but if i can have other metrics, a,b,c like hit bad rules, making multiple appls before or simply picking the hottest product for encashment as the moment. So i need to be able to compare all those. And need to have a filter of impact (for example currently total approve amount of that shop in that week greater than 100M). And a separate tab of top impact entity/ segment combination that we can focus (columna || columb .., for example age from 50+ living in Tay Ninh, buying iphone 17 orange)"
