@@ -27,7 +27,8 @@ and the same test is run again. If it no longer fires, the alarm is driven by th
 Imports only standard Python, pandas, numpy, PySpark and sachGiaoKhoa. Safe after
 `from pyspark.sql.functions import *` (it keeps its own copies of sum / max / min / round / abs).
 """
-import os, re, json, math, time, hashlib
+import os, re, json, math, time, hashlib, uuid
+from itertools import combinations
 import builtins as _bi
 import numpy as np
 import pandas as pd
@@ -52,11 +53,15 @@ DEFAULTS = {
     'drill_top':    6,           # sub-segments shown per split
     'max_alarms':   300,         # most alarms analysed for concentration and drill-down (strongest first)
     'mask_entities': False,      # True: entity ids shown as a short hash in the report
+    'min_impact':   None,        # report: the "Min impact" box starts at this (in the impact column's units); None = 0
+    'combo_min_rows': 20,        # combinations: rows needed in the recent window
+    'combo_explained': 0.8,      # combinations: a broader one is hidden when a more specific one holds >= this of its
+                                 # money above normal
     'tz':           'Asia/Ho_Chi_Minh',
 }
 
 CONFIG_KEYS = ('title', 'out_path', 'data', 'date_col', 'as_of', 'segments', 'entities', 'amount_col',
-               'metrics', 'timeframes', 'settings')
+               'impact', 'metrics', 'timeframes', 'combos', 'settings')
 METRIC_TYPES = ('count', 'rate', 'sum', 'mean')
 GRANS = ('daily', 'weekly', 'monthly')
 _TRUNC = {'daily': 'day', 'weekly': 'week', 'monthly': 'month'}
@@ -71,6 +76,7 @@ EXAMPLE_CONFIG = {
     'segments':   ['channel', 'product', ['seller_group', 'region']],
     'entities':   ['client_id', 'seller_id'],
     'amount_col': 'loan_amount',
+    'impact':     {'col': 'loan_amount', 'where': "status = 'approved'", 'label': 'approved amount'},
     'metrics': [
         {'name': 'fpd30',  'type': 'rate', 'flag': 'f_pd30', 'base': 'f_pd30_obs', 'units': ['rows', 'client_id'],
          'min_mature': 0.8},
@@ -82,6 +88,7 @@ EXAMPLE_CONFIG = {
         {'type': 'rolling', 'recent_days': 7, 'base_days': [8, 35]},
         {'type': 'peers', 'recent_days': 7},
     ],
+    'combos':     {'cols': ['channel', 'product', 'region'], 'max_depth': 3, 'recent_days': 7, 'base_days': [8, 35]},
     'settings': {},
 }
 
@@ -163,6 +170,31 @@ def check_config(config):
         m['units'] = units
         m['i'] = i
         metrics.append(m)
+    imp = config.get('impact')
+    if imp is not None:
+        if not isinstance(imp, dict) or not isinstance(imp.get('col'), str) or not imp['col']:
+            raise ValueError("impact must be a dict with 'col' (a money column), e.g. {'col': 'approved_amount'}.")
+        extra = set(imp) - {'col', 'where', 'label'}
+        if extra:
+            raise ValueError(f"impact: unknown key(s) {', '.join(sorted(extra))}. Known: col, where, label.")
+    cb = config.get('combos')
+    if cb is not None:
+        if not isinstance(cb, dict) or not cb.get('cols') or isinstance(cb.get('cols'), str):
+            raise ValueError("combos needs 'cols': a list of column names to combine.")
+        extra = set(cb) - {'cols', 'max_depth', 'recent_days', 'base_days', 'metrics', 'top'}
+        if extra:
+            raise ValueError(f"combos: unknown key(s) {', '.join(sorted(extra))}.")
+        if len(set(cb['cols'])) != len(cb['cols']) or len(cb['cols']) > 12:
+            raise ValueError("combos: cols must be distinct, at most 12.")
+        md = cb.get('max_depth', 3)
+        if not isinstance(md, int) or not 1 <= md <= 4:
+            raise ValueError("combos: max_depth must be 1 to 4.")
+        rd, bd = cb.get('recent_days', 7), cb.get('base_days', [8, 35])
+        if not (isinstance(rd, int) and rd >= 1 and isinstance(bd, (list, tuple)) and len(bd) == 2 and rd < bd[0] <= bd[1]):
+            raise ValueError("combos: recent_days < base_days[0] <= base_days[1] (day 1 = as_of), e.g. 7 and [8, 35].")
+        unknown = set(cb.get('metrics') or []) - names
+        if unknown:
+            raise ValueError(f"combos: metrics not defined: {', '.join(sorted(unknown))}.")
     tfs, tnames = [], set()
     for j, t in enumerate(config['timeframes']):
         t = dict(t)
@@ -405,6 +437,13 @@ def _wide(sdf, config, metrics, segs, ents, start, as_of):
                     (day <= F.lit(as_of.strftime('%Y-%m-%d')).cast('date')))
     cols = [day.alias('_day'), F.lit(1).alias('_rows')]
     amt = config.get('amount_col')
+    imp = config.get('impact')
+    if imp:
+        iw = (F.expr(imp['where']) if imp.get('where') else F.lit(True)) & F.col(imp['col']).isNotNull()
+        icol = F.when(iw, F.col(imp['col']).cast('double')).otherwise(0.0)
+    else:
+        icol = F.lit(0.0)
+    cols.append(icol.alias('_imp'))
     for m in metrics:
         i = m['i']
         w = F.expr(m['where']) if m.get('where') else F.lit(True)
@@ -421,6 +460,9 @@ def _wide(sdf, config, metrics, segs, ents, start, as_of):
             cols += [F.when(b, F.col(m['col']).cast('double')).otherwise(0.0).alias(f'_x{i}'),
                      F.when(b, 1).otherwise(0).alias(f'_b{i}')]
         cols.append((F.when(b, F.col(amt).cast('double')).otherwise(0.0) if amt else F.lit(0.0)).alias(f'_a{i}'))
+        cols.append(F.when(b, icol).otherwise(0.0).alias(f'_ib{i}'))
+        if m['type'] == 'rate':
+            cols.append(F.when(f, icol).otherwise(0.0).alias(f'_if{i}'))
         for u in m['units']:
             if u != 'rows':
                 cols.append(F.col(u).cast('string').alias(f'_u_{_ucol(u)}'))
@@ -430,6 +472,8 @@ def _wide(sdf, config, metrics, segs, ents, start, as_of):
         cols.append(v.alias(f'_s{k}'))
     for e in ents:
         cols.append(F.col(e).cast('string').alias(f'_e_{_ucol(e)}'))
+    for k, c in enumerate((config.get('combos') or {}).get('cols') or []):
+        cols.append(F.coalesce(F.col(c).cast('string'), F.lit('(null)')).alias(f'_c{k}'))
     out = sdf.select(*cols)
     return out.select(*[c for c in dict.fromkeys(out.columns)])          # a unit column may also be an entity
 
@@ -445,12 +489,12 @@ def _long(wide, segs, prefix='', only=None):
 
 
 def _agg_exprs(F, metrics, distinct=True):
-    ex = [F.sum('_rows').alias('rows')]
+    ex = [F.sum('_rows').alias('rows'), F.sum('_imp').alias('imp')]
     for m in metrics:
         i = m['i']
-        ex += [F.sum(f'_b{i}').alias(f'b{i}'), F.sum(f'_a{i}').alias(f'a{i}')]
+        ex += [F.sum(f'_b{i}').alias(f'b{i}'), F.sum(f'_a{i}').alias(f'a{i}'), F.sum(f'_ib{i}').alias(f'ib{i}')]
         if m['type'] == 'rate':
-            ex += [F.sum(f'_f{i}').alias(f'f{i}'), F.sum(f'_w{i}').alias(f'w{i}')]
+            ex += [F.sum(f'_f{i}').alias(f'f{i}'), F.sum(f'_w{i}').alias(f'w{i}'), F.sum(f'_if{i}').alias(f'if{i}')]
         if m['type'] in ('sum', 'mean'):
             ex.append(F.sum(f'_x{i}').alias(f'x{i}'))
         if distinct:
@@ -479,7 +523,7 @@ def _bucket(F, t, as_of):
 def _clean(pdf):
     pdf = pdf.copy()
     for c in pdf.columns:
-        if re.match(r'^(rows|[bfawx]\d+(_\w+)?)$', c):         # metric columns only
+        if re.match(r'^(rows|imp|i[bf]\d+|[bfawx]\d+(_\w+)?)$', c):         # metric columns only
             pdf[c] = pd.to_numeric(pdf[c], errors='coerce').fillna(0).astype(float)
     if '_bk' in pdf.columns and len(pdf) and not isinstance(pdf['_bk'].iloc[0], str):
         pdf['_bk'] = pd.to_datetime(pdf['_bk'])
@@ -544,6 +588,167 @@ def spark_drill(wide, segs, metrics, t, as_of, parents):
     lg = _long(lg, segs).where(F.col('_sn') != F.col('_psn'))
     lg = lg.withColumn('_bk', _bucket(F, t, as_of)).where(F.col('_bk').isNotNull())
     return _clean(lg.groupBy('_psn', '_psv', '_sn', '_sv', '_bk').agg(*_agg_exprs(F, metrics)).toPandas())
+
+
+def combo_tf(cb):
+    rd, bd = cb.get('recent_days', 7), list(cb.get('base_days', [8, 35]))
+    return {'type': 'rolling', 'recent_days': rd, 'base_days': bd, 'name': f"combos {rd}d vs {bd[0]}-{bd[1]}d"}
+
+
+def spark_combos(wide, cb, metrics, as_of, cfg):
+    """Every combination of up to max_depth of the combo columns (GROUPING SETS), recent and base window.
+    Only combinations with >= combo_min_rows rows in the recent window are kept (and their base)."""
+    F = _F()
+    spark = wide.sparkSession if hasattr(wide, 'sparkSession') else wide.sql_ctx.sparkSession
+    t = combo_tf(cb)
+    view = '_sgm_combo_' + uuid.uuid4().hex[:10]
+    wide.withColumn('_bk', _bucket(F, t, as_of)).where(F.col('_bk').isNotNull()).createOrReplaceTempView(view)
+    cols = [f'_c{k}' for k in range(len(cb['cols']))]
+    sets = [()] + [c for d in range(1, cb.get('max_depth', 3) + 1) for c in combinations(cols, d)]   # () = grand total
+    aggs = ['sum(_rows) as rows', 'sum(_imp) as imp']
+    for m in metrics:
+        i = m['i']
+        aggs += [f'sum(_b{i}) as b{i}', f'sum(_ib{i}) as ib{i}', f'sum(_a{i}) as a{i}']
+        if m['type'] == 'rate':
+            aggs += [f'sum(_f{i}) as f{i}', f'sum(_if{i}) as if{i}']
+    sel = ', '.join(f"case when grouping({c}) = 1 then '*' else {c} end as {c}" for c in cols)
+    q = (f"select _bk, {sel}, {', '.join(aggs)} from {view} group by _bk, {', '.join(cols)} "
+         f"grouping sets ({', '.join('(' + ', '.join(('_bk',) + c) + ')' for c in sets)})")
+    res = spark.sql(q)
+    R = res.where((F.col('_bk') == 'r') & (F.col('rows') >= cfg['combo_min_rows']))
+    B = res.where(F.col('_bk') == 'b').join(R.select(*cols), cols, 'left_semi')
+    out = _clean(R.unionByName(B).toPandas())
+    spark.catalog.dropTempView(view)
+    return out
+
+
+def score_combos(C, cb, metrics, cfg):
+    """Fisher per combination x metric (recent vs base), q per metric, money above normal, and the
+    'explained by a more specific combination' collapse. Returns every scored row (fires / shown flags)."""
+    names = cb['cols']
+    cols = [f'_c{k}' for k in range(len(names))]
+    if C.empty:
+        return pd.DataFrame()
+    t = combo_tf(cb)
+    lvl = t['recent_days'] / (t['base_days'][1] - t['base_days'][0] + 1)
+    allstar = (C[cols] == '*').all(axis=1)
+    tot = C[allstar].groupby('_bk').sum(numeric_only=True)              # grand total per window
+    C = C[~allstar]
+    R = C[C['_bk'] == 'r'].set_index(cols)
+    B = C[C['_bk'] == 'b'].set_index(cols).reindex(R.index).fillna(0)
+    use = [m for m in metrics if m['type'] in ('rate', 'count') and (not cb.get('metrics') or m['name'] in cb['metrics'])]
+    out = []
+    for m in use:
+        i = m['i']
+        if m['type'] == 'rate':
+            a_, nr, c_, nb = R[f'f{i}'].values, R[f'b{i}'].values, B[f'f{i}'].values, B[f'b{i}'].values
+            n = nr
+        else:
+            a_, c_ = R[f'b{i}'].values, B[f'b{i}'].values
+            nr = np.full(len(R), tot.loc['r', 'rows'] if 'r' in tot.index else 0.0)
+            nb = np.full(len(R), tot.loc['b', 'rows'] if 'b' in tot.index else 0.0)
+            n = a_
+        df = pd.DataFrame({'a': a_, 'b': np.maximum(nr - a_, 0), 'c': c_, 'd': np.maximum(nb - c_, 0), 'n': n,
+                           'amt': R[f'a{i}'].values, 'rows': R['rows'].values})
+        with np.errstate(divide='ignore', invalid='ignore'):
+            df['value'] = np.where(nr > 0, a_ / np.where(nr > 0, nr, 1), np.nan)
+            df['base'] = np.where(nb > 0, c_ / np.where(nb > 0, nb, 1), np.nan)
+        df['tested'] = _gate(df['n'].values, df['amt'].values, cfg) & (df['a'].values >= cfg['min_flag'])
+        df['p'] = np.where(df['tested'], fisher_greater(df['a'], df['b'], df['c'], df['d']), np.nan)
+        df['or'] = odds_ratio(df['a'], df['b'], df['c'], df['d'])
+        df['q'] = np.nan
+        tt = df['tested'].values
+        if tt.any():
+            df.loc[tt, 'q'] = bh_qvalues(df.loc[tt, 'p'].values)
+        df['fires'] = df['tested'] & (df['q'] <= cfg['q']) & (df['or'] >= cfg['or_min']) & (df['value'] > df['base'])
+        imp_r, imp_b = R['imp'].values, B['imp'].values
+        if m['type'] == 'rate':
+            with np.errstate(divide='ignore', invalid='ignore'):
+                sh = np.where(imp_b > 0, B[f'if{i}'].values / np.where(imp_b > 0, imp_b, 1), 0.0)
+            df['impact_excess'] = R[f'if{i}'].values - imp_r * sh
+        else:
+            df['impact_excess'] = R[f'ib{i}'].values - B[f'ib{i}'].values * lvl
+        df['impact'] = imp_r
+        df['z'] = [z_of_p(x) if pd.notna(x) else np.nan for x in df['p']]
+        keys = [tuple((names[k], v) for k, v in enumerate(ix) if v != '*') for ix in R.index]
+        df['combo'] = keys
+        df['depth'] = [len(k) for k in keys]
+        df['metric'], df['mtype'], df['unit'] = m['name'], m['type'], 'rows'
+        df['stat'] = 'rate' if m['type'] == 'rate' else 'share'
+        df['shown'] = df['fires']
+        df['explained_by'] = None
+        # a broader combination mostly carried by a more specific one is hidden behind it
+        fired = df[df['fires']]
+        best = {}
+        for k, x in zip(fired['combo'], fired['impact_excess']):
+            if len(k) < 2:
+                continue
+            for d in range(1, len(k)):
+                for sub in combinations(k, d):
+                    if sub not in best or x > best[sub][1]:
+                        best[sub] = (k, x)
+        for ix in fired.index:
+            k, x = df.at[ix, 'combo'], df.at[ix, 'impact_excess']
+            if k in best and x > 0 and best[k][1] >= cfg['combo_explained'] * x:
+                df.at[ix, 'shown'] = False
+                df.at[ix, 'explained_by'] = combo_label(best[k][0])
+        out.append(df)
+    return pd.concat(out, ignore_index=True) if out else pd.DataFrame()
+
+
+def combo_label(k):
+    return ' · '.join(f'{c} = {v}' for c, v in k)
+
+
+def spark_combo_entities(wide, cb, metrics, as_of, ent, top):
+    """For the shown combinations: sums per combination x entity value x window (rows unit, additive)."""
+    F = _F()
+    t = combo_tf(cb)
+    names = cb['cols']
+    conds = []
+    for cid, k in enumerate(top['combo']):
+        c = None
+        for col, v in k:
+            e = F.col(f'_c{names.index(col)}') == F.lit(v)
+            c = e if c is None else c & e
+        conds.append(F.when(c, F.lit(cid)))
+    lg = wide.withColumn('_bk', _bucket(F, t, as_of)).where(F.col('_bk').isNotNull()) \
+        .withColumn('_cid', F.explode(F.array(*conds))).where(F.col('_cid').isNotNull())
+    e = F.coalesce(F.col(f'_e_{_ucol(ent)}'), F.lit('(null)'))
+    return _clean(lg.groupBy('_cid', e.alias('_ev'), '_bk').agg(*_agg_exprs(F, metrics, distinct=False)).toPandas())
+
+
+def combo_concentration(E, row, m, cfg, family_p):
+    """Entity excess for one shown combination, the 'few' group, and the Fisher re-test without it
+    (exact: rows-unit counts are additive by entity)."""
+    i = m['i']
+    num, den = (f'f{i}', f'b{i}') if m['type'] == 'rate' else (f'b{i}', None)
+    R = E[E['_bk'] == 'r'].groupby('_ev')[[num] + ([den] if den else [])].sum()
+    Bk = E[E['_bk'] == 'b'].groupby('_ev')[[num] + ([den] if den else [])].sum()
+    idx = R.index.union(Bk.index)
+    R, Bk = R.reindex(idx).fillna(0), Bk.reindex(idx).fillna(0)
+    nr, nb = row['a'] + row['b'], row['c'] + row['d']
+    exp = Bk[num] * (nr / nb if nb > 0 else 0.0)
+    ex = pd.DataFrame({'recent': R[num], 'expected': exp, 'excess': R[num] - exp}).sort_values('excess', ascending=False)
+    few = pick_few(ex, cfg)
+    res = {'ex': ex, 'few': few, 'without': None}
+    if few:
+        ids = few['ids']
+        ra, ba = R.loc[ids, num].sum(), Bk.loc[ids, num].sum()
+        rd_, bd_ = (R.loc[ids, den].sum(), Bk.loc[ids, den].sum()) if den else (ra, ba)
+        a2, c2 = row['a'] - ra, row['c'] - ba
+        nr2, nb2 = nr - rd_, nb - bd_
+        b2, d2 = _max(nr2 - a2, 0), _max(nb2 - c2, 0)
+        ok_gate = bool(_gate(np.array([a2 if m['type'] == 'count' else nr2]), np.array([0.0]), cfg)[0]) and a2 >= cfg['min_flag']
+        p = float(fisher_greater([a2], [b2], [c2], [d2])[0]) if ok_gate else np.nan
+        orr = float(odds_ratio(a2, b2, c2, d2))
+        q = _q_in_family(p, family_p, row['p']) if ok_gate else np.nan
+        v2 = a2 / nr2 if nr2 > 0 else np.nan
+        b2v = c2 / nb2 if nb2 > 0 else np.nan
+        fires = ok_gate and pd.notna(q) and q <= cfg['q'] and orr >= cfg['or_min'] and v2 > b2v
+        res['without'] = {'p': _nz(p, 8), 'q': _nz(q, 6), 'or': _nz(orr, 3), 'value': _nz(v2), 'base': _nz(b2v),
+                          'fires': bool(fires)}
+    return res
 
 
 # ============================================================================
@@ -635,7 +840,7 @@ def score_calendar(agg, keys, m, u, t, per, cfg):
     out['fires'] = (out['z'] > cfg['z']) & out['value'].notna()
     w = {1: 1.0, 2: 0.8, 3: 0.6}
     out['strength'] = out['z'].fillna(-99).clip(upper=99) * out['lag'].map(lambda L: w.get(L, 0.5))
-    out = out.sort_values(['fires', 'strength'], ascending=[False, False]).drop_duplicates('_key')
+    out = out.sort_values(['fires', 'strength'], ascending=[False, False], kind='mergesort').drop_duplicates('_key')
     SD = dict(stats)
     rn_c, rd_c, _ = _cols(m, 'rows')
     rnum = piv(rn_c) if u != 'rows' else num
@@ -760,6 +965,46 @@ def score_rank(daily, keys, m, t, as_of, cfg):
                      'base': float(np.mean(xb)) if len(xb) else np.nan, 'tested': tested, 'p': p,
                      'or': np.nan, 'stat': m['type'], 'a': np.nan, 'b': np.nan, 'c': np.nan, 'd': np.nan})
     return pd.DataFrame(rows)
+
+
+def add_impact(s, A, t, m, per):
+    """impact = the segment's impact money in the scored period (calendar) or recent window;
+    impact_excess = the money above normal on the metric's rows: rate -> money on flagged rows minus what the
+    base share of flagged money predicts; count / sum / mean -> money on its rows minus the base level."""
+    if s.empty:
+        return s
+    i, rate = m['i'], m['type'] == 'rate'
+    cs = ['imp', f'ib{i}'] + ([f'if{i}'] if rate else [])
+    keys = list(zip(s['_sn'], s['_sv']))
+    if t['type'] == 'calendar':
+        base_p = per[:-t['recent']]
+        g = A[A['_bk'].isin(per)].groupby(['_sn', '_sv', '_bk'])[cs].sum()
+        R = g.reindex(pd.MultiIndex.from_tuples([(a, b, p) for (a, b), p in zip(keys, s['period'])])).fillna(0)
+        B = A[A['_bk'].isin(base_p)].groupby(['_sn', '_sv'])[cs].sum().reindex(pd.MultiIndex.from_tuples(keys)).fillna(0)
+        lvl = 1.0 / _max(len(base_p), 1)
+    else:
+        g = A.groupby(['_sn', '_sv', '_bk'])[cs].sum()
+        idx = pd.MultiIndex.from_tuples(keys)
+        R = g.xs('r', level='_bk').reindex(idx).fillna(0) if 'r' in g.index.get_level_values('_bk') else pd.DataFrame(0.0, index=idx, columns=cs)
+        if t['type'] == 'rolling':
+            B = g.xs('b', level='_bk').reindex(idx).fillna(0) if 'b' in g.index.get_level_values('_bk') else R * 0
+            lvl = t['recent_days'] / (t['base_days'][1] - t['base_days'][0] + 1)
+        else:                                             # peers: the rest of the column, same window
+            col = A[A['_bk'] == 'r'].groupby('_sn')[cs].sum()
+            B = pd.DataFrame(col.reindex([k[0] for k in keys]).values, index=idx, columns=cs).fillna(0) - R.values
+            lvl = None
+    imp_r = R['imp'].values
+    if rate:
+        with np.errstate(divide='ignore', invalid='ignore'):
+            share_b = np.where(B['imp'].values > 0, B[f'if{i}'].values / np.where(B['imp'].values > 0, B['imp'].values, 1), 0.0)
+        exc = R[f'if{i}'].values - imp_r * share_b
+    elif lvl is None:
+        exc = np.full(len(s), np.nan)
+    else:
+        exc = R[f'ib{i}'].values - B[f'ib{i}'].values * lvl
+    s = s.copy()
+    s['impact'], s['impact_excess'] = imp_r, exc
+    return s
 
 
 def _finish_window(df, cfg, family_cols):
@@ -920,6 +1165,12 @@ def run_segment_monitor(config, spark=None, sql_var=None, replace_sql_var=None, 
             post.append(('without', t))
         if cfg['drill'] and len(segs) > 1:
             post.append(('drill', t))
+    cb = config.get('combos')
+    if cb:
+        ct = combo_tf(cb)
+        post.append(('search', ct))
+        for e in ents:
+            post.append(('entities ' + e, ct))
     steps = plan + post
     n_steps = len(steps)
     lab = lambda kind, t: f"{kind} / {t['name']}"
@@ -942,6 +1193,13 @@ def run_segment_monitor(config, spark=None, sql_var=None, replace_sql_var=None, 
                 r, b = _windows(t, as_of)
                 log(f"    timeframe {t['name']}: recent {r[0]:%Y-%m-%d}..{r[1]:%Y-%m-%d}" +
                     (f" vs base {b[0]:%Y-%m-%d}..{b[1]:%Y-%m-%d}" if b is not None else ' vs the rest of the column'))
+        if cb:
+            r_, b_ = _windows(combo_tf(cb), as_of)
+            log(f"    combinations of up to {cb.get('max_depth', 3)} of {', '.join(cb['cols'])}: recent {r_[0]:%Y-%m-%d}..{r_[1]:%Y-%m-%d} "
+                f"vs base {b_[0]:%Y-%m-%d}..{b_[1]:%Y-%m-%d}, ranked by money above normal")
+        if config.get('impact'):
+            im = config['impact']
+            log(f"    impact: sum of {im['col']}" + (f" where {im['where']}" if im.get('where') else ''))
         log('\nPlan:')
         for k, s in enumerate(steps, 1):
             log(f"  {k:>3}. {lab(*s)}")
@@ -1030,17 +1288,19 @@ def run_segment_monitor(config, spark=None, sql_var=None, replace_sql_var=None, 
                 s['timeframe'], s['tf_type'], s['metric'], s['mtype'], s['unit'] = t['name'], t['type'], m['name'], m['type'], u
                 s['_sn'] = [k[0] for k in s['_key']]
                 s['_sv'] = [k[1] for k in s['_key']]
+                s = add_impact(s, A, t, m, periods.get((t['name'], m['name'])))
                 scored.append(s.drop(columns=['_key']))
     if not scored:
         log('Nothing could be tested (too little data or history for these settings).')
         result['error'] = 'nothing tested'
         return result
     sc = pd.concat(scored, ignore_index=True)
-    for c in ('lag', 'period', 'sd', 'n_base', 'num', 'den', 'a', 'b', 'c', 'd', 'q', 'p', 'or'):
+    for c in ('lag', 'period', 'sd', 'n_base', 'num', 'den', 'a', 'b', 'c', 'd', 'q', 'p', 'or', 'impact', 'impact_excess'):
         if c not in sc.columns:
             sc[c] = np.nan
     sc['fires'] = sc['fires'].fillna(False).astype(bool)
-    sc = sc.sort_values(['fires', 'strength'], ascending=[False, False]).reset_index(drop=True)
+    sc = sc.sort_values(['fires', 'strength', 'timeframe', 'metric', 'unit', '_sn', '_sv'],
+                        ascending=[False, False, True, True, True, True, True], kind='mergesort').reset_index(drop=True)
     al = sc[sc['fires']].copy()
     al['akey'] = al['timeframe'] + '|' + al['metric'] + '|' + al['unit'] + '|' + al['_sn'] + '|' + al['_sv']
     log(f"  {len(sc):,} tests; {len(al):,} alarm(s)" +
@@ -1213,11 +1473,93 @@ def run_segment_monitor(config, spark=None, sql_var=None, replace_sql_var=None, 
             if wk:
                 wk_drill[a['akey']] = wk
 
+    # combinations
+    combo_recs, cs_all = [], None
+    if cb:
+        ct = combo_tf(cb)
+        k += 1
+        st = time.time()
+        C = None
+        try:
+            C = spark_combos(wide, cb, metrics, as_of, cfg)
+        except Exception as ex:
+            if fail(k, 'search', ct, ex, False):
+                return result
+        if C is not None:
+            cs_all = score_combos(C, cb, metrics, cfg)
+            if len(cs_all):
+                sh = cs_all[cs_all['shown']].copy()
+                sh['_lab'] = sh['combo'].map(combo_label)
+                sh = sh.sort_values(['impact_excess', '_lab', 'metric'], ascending=[False, True, True], kind='mergesort')
+                ups = sh.groupby('_lab')['metric'].apply(list).to_dict()
+                shown = sh.drop_duplicates('_lab').head(cb.get('top', 50)).reset_index(drop=True)   # one per combination
+                shown['metrics_up'] = shown['_lab'].map(ups)
+            else:
+                shown = pd.DataFrame()
+            log(f"  {k:>3}/{n_steps} {lab('search', ct)}: {len(C[C['_bk'] == 'r']):,} combinations with >= {cfg['combo_min_rows']} rows, "
+                f"{int(cs_all['fires'].sum()) if len(cs_all) else 0} significant, {len(shown)} shown ({time.time() - st:.1f}s)")
+            mby2 = {m['name']: m for m in metrics}
+            cconc = [{} for _ in range(len(shown))]
+            for e in ents:
+                k += 1
+                if shown.empty:
+                    log(f"  {k:>3}/{n_steps} {lab('entities ' + e, ct)}: nothing to check")
+                    continue
+                st = time.time()
+                try:
+                    E = spark_combo_entities(wide, cb, metrics, as_of, e, shown)
+                except Exception as ex:
+                    if fail(k, 'entities ' + e, ct, ex, False):
+                        return result
+                    continue
+                log(f"  {k:>3}/{n_steps} {lab('entities ' + e, ct)}: {len(E):,} rows ({time.time() - st:.1f}s)")
+                for cid, row in shown.iterrows():
+                    m = mby2[row['metric']]
+                    fam = cs_all[(cs_all['metric'] == row['metric']) & cs_all['tested']]['p'].values
+                    cc = combo_concentration(E[E['_cid'] == cid], row, m, cfg, fam)
+                    ex_, tot = cc['ex'], net_rise(cc['ex'])
+                    top_ = [{'id': _mask(ev, cfg['mask_entities']), 'recent': _nz(r['recent'], 2), 'expected': _nz(r['expected'], 2),
+                             'excess': _nz(r['excess'], 2), 'share': _nz(r['excess'] / tot, 4) if tot > 0 else None}
+                            for ev, r in ex_.head(cfg['conc_list']).iterrows()] if tot > 0 else []
+                    d = {'top': top_, 'few': None}
+                    if cc['few']:
+                        d['few'] = {'ids': [_mask(x, cfg['mask_entities']) for x in cc['few']['ids']],
+                                    'share': _round(cc['few']['share'], 4), 'vid': None}
+                        d['without'] = cc['without']
+                    cconc[cid][e] = d
+            for cid, row in shown.iterrows():
+                info = cconc[cid]
+                best = None
+                for e, d in info.items():
+                    if d['few'] and d.get('without') and not d['without']['fires']:
+                        cand = (len(d['few']['ids']), -d['few']['share'], e)
+                        best = cand if best is None or cand < best else best
+                lab_ = combo_label(row['combo'])
+                akey = f"combo|{row['metric']}|{lab_}"
+                same = cs_all[cs_all['combo'].map(lambda x: x == row['combo'])]
+                combo_recs.append({
+                    'akey': akey, 'timeframe': ct['name'], 'tf_type': 'combo', 'metric': row['metric'],
+                    'mtype': row['mtype'], 'unit': 'rows', 'stat': row['stat'], 'test': 'fisher',
+                    'label': ('few' if best else 'broad') if ents else 'not checked', 'driven_by': best[2] if best else None,
+                    'entities': ', '.join(info[best[2]]['few']['ids']) if best else '',
+                    'seg': 'combination', 'val': lab_, 'title': lab_, 'depth': int(row['depth']),
+                    'value': row['value'], 'base': row['base'], 'z': row['z'], 'p': row['p'], 'q': row['q'], 'or': row['or'],
+                    'n': row['n'], 'a': row['a'], 'b': row['b'], 'c': row['c'], 'd': row['d'], 'rows': row['rows'],
+                    'impact': row['impact'], 'impact_excess': row['impact_excess'], 'conc': info or None,
+                    'metrics_up': row['metrics_up'],
+                    'hidden_below': sorted({combo_label(x) for x in cs_all[cs_all['explained_by'] == lab_]['combo']}),
+                    'all_metrics': [{'metric': r_['metric'], 'stat': r_['stat'], 'mtype': r_['mtype'], 'value': r_['value'],
+                                     'base': r_['base'], 'q': r_['q'], 'or': r_['or'], 'fires': bool(r_['fires']),
+                                     'impact_excess': r_['impact_excess'], 'tested': bool(r_['tested'])}
+                                    for _, r_ in same.iterrows()]})
+            log(f"  combinations: {_sum(r['label'] == 'broad' for r in combo_recs)} broad, "
+                f"{_sum(r['label'] == 'few' for r in combo_recs)} driven by few")
+
     # ---- 4. report ----
     log('\n[4/4] write report')
     cols_out = ['timeframe', 'tf_type', 'metric', 'mtype', 'unit', 'stat', '_sn', '_sv', 'period', 'lag', 'value', 'base',
-                'z', 'p', 'q', 'or', 'n', 'amt', 'num', 'den', 'a', 'b', 'c', 'd', 'n_base', 'test', 'label', 'driven_by',
-                'entities', 'akey']
+                'z', 'p', 'q', 'or', 'n', 'amt', 'num', 'den', 'a', 'b', 'c', 'd', 'n_base', 'impact', 'impact_excess',
+                'test', 'label', 'driven_by', 'entities', 'akey']
     alarms = al[cols_out].rename(columns={'_sn': 'segment', '_sv': 'value_of_segment'})
     alarms['period'] = [fmt_period(p, t_) if isinstance(p, pd.Timestamp) else None
                         for p, t_ in zip(alarms['period'], [_gran_of(tfs, n) for n in alarms['timeframe']])]
@@ -1231,13 +1573,25 @@ def run_segment_monitor(config, spark=None, sql_var=None, replace_sql_var=None, 
                  'segments': [s['name'] for s in segs], 'entities': ents,
                  'metrics': [{'name': m['name'], 'type': m['type'], 'units': m['units']} for m in metrics],
                  'timeframes': [{'name': t['name'], 'type': t['type'],
-                                 'desc': _tf_desc(t, as_of)} for t in tfs]},
+                                 'desc': _tf_desc(t, as_of)} for t in tfs],
+                 'impact': ({'label': config['impact'].get('label') or config['impact']['col']} if config.get('impact') else None),
+                 'min_impact': cfg['min_impact'],
+                 'combos': ({'name': combo_tf(cb)['name'], 'cols': cb['cols'], 'depth': cb.get('max_depth', 3),
+                             'desc': 'Fisher: {0[0]:%d %b}–{0[1]:%d %b} vs {1[0]:%d %b}–{1[1]:%d %b %Y}'.format(*_windows(combo_tf(cb), as_of)),
+                             'n': len(combo_recs),
+                             'explained': cfg['combo_explained']} if cb else None)},
         'alarms': [],
+        'combos': combo_recs,
     }
     for _, a in al.iterrows():
         rec = {k: a[k] for k in ('akey', 'timeframe', 'tf_type', 'metric', 'mtype', 'unit', 'stat', 'test', 'label',
                                  'driven_by', 'entities', 'lag', 'value', 'base', 'z', 'p', 'q', 'or', 'n', 'amt',
-                                 'num', 'den', 'a', 'b', 'c', 'd', 'n_base')}
+                                 'num', 'den', 'a', 'b', 'c', 'd', 'n_base', 'impact', 'impact_excess')}
+        same = sc[(sc['timeframe'] == a['timeframe']) & (sc['_sn'] == a['_sn']) & (sc['_sv'] == a['_sv'])]
+        rec['all_metrics'] = [{'metric': r_['metric'], 'unit': r_['unit'], 'stat': r_['stat'], 'mtype': r_['mtype'],
+                               'period': fmt_period(r_['period'], _gran_of(tfs, a['timeframe'])) if isinstance(r_['period'], pd.Timestamp) else None,
+                               'value': r_['value'], 'base': r_['base'], 'z': r_['z'], 'q': r_['q'], 'test': r_['test'],
+                               'fires': bool(r_['fires']), 'impact_excess': r_['impact_excess']} for _, r_ in same.iterrows()]
         rec['seg'], rec['val'] = a['_sn'], a['_sv']
         rec['period'] = fmt_period(a['period'], _gran_of(tfs, a['timeframe'])) if isinstance(a['period'], pd.Timestamp) else None
         rec['series'] = series.get(a['akey'])
@@ -1259,7 +1613,14 @@ def run_segment_monitor(config, spark=None, sql_var=None, replace_sql_var=None, 
     log(f"  written: {out_path} ({len(html.encode('utf-8')) / 1e6:.1f} MB)")
     log(f"\nDone in {time.time() - t0:.0f}s: {len(al)} alarm(s) as of {as_of:%Y-%m-%d}." +
         (f" {len(result['failed'])} step(s) failed and were skipped." if result['failed'] else ''))
-    result.update(ok=True, alarms=alarms.reset_index(drop=True), scored=scored_out)
+    combos_df = None
+    if cs_all is not None and len(cs_all):
+        combos_df = cs_all.assign(combination=cs_all['combo'].map(combo_label)).drop(columns=['combo'])
+        lab_by = {r['val'] + '|' + r['metric']: r for r in combo_recs}
+        combos_df['label'] = [lab_by.get(c + '|' + m_, {}).get('label') for c, m_ in zip(combos_df['combination'], combos_df['metric'])]
+        combos_df['entities'] = [lab_by.get(c + '|' + m_, {}).get('entities') for c, m_ in zip(combos_df['combination'], combos_df['metric'])]
+        combos_df = combos_df.sort_values(['shown', 'impact_excess'], ascending=[False, False]).reset_index(drop=True)
+    result.update(ok=True, alarms=alarms.reset_index(drop=True), scored=scored_out, combos=combos_df)
     return result
 
 
@@ -1449,6 +1810,12 @@ padding:20px 10px;overflow-y:auto;z-index:50}.ov[hidden]{display:none}
 .selc{border:1px solid var(--alt);border-radius:9px;padding:9px 11px;margin-top:10px;background:var(--card)}
 .selh{display:flex;flex-wrap:wrap;gap:6px;align-items:center}.selh span{color:var(--mut)}
 .selh button{margin-left:auto;font:inherit;border:1px solid var(--bd);background:var(--bg);color:var(--fg);border-radius:6px;padding:2px 9px;cursor:pointer}
+.tabs{display:flex;gap:6px;margin:0 0 8px}.tabs button{font:inherit;font-weight:600;border:1px solid var(--bd);background:var(--card);color:var(--mut);border-radius:8px;padding:6px 12px;cursor:pointer}
+.tabs button.on{background:var(--fg);color:var(--bg);border-color:var(--fg)}
+.imp{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center}.imp label{font-weight:600}.imp input{width:90px}
+.imp button{font:inherit;border:1px solid var(--bd);background:var(--bg);color:var(--fg);border-radius:6px;padding:3px 9px;cursor:pointer}.imp .sub{flex-basis:100%;margin:0}
+.mchip{background:var(--upbg);color:var(--up);border-radius:9px;padding:0 7px;font-weight:600}
+tr.up td{background:var(--upbg)}.upt{color:var(--up)}
 .warn{background:var(--upbg);border-color:var(--up);color:var(--up)}
 .fewrow td{background:var(--fewbg)}
 </style></head><body>
@@ -1456,17 +1823,32 @@ padding:20px 10px;overflow-y:auto;z-index:50}.ov[hidden]{display:none}
 <main>
 <div id="warn"></div>
 <div class="card"><h2>What was tested</h2><ul class="tfs" id="tfs"></ul><div class="sum" id="sum"></div></div>
-<div class="card">
+<div class="card imp" id="impBox" hidden><label>Min impact <input id="fI" inputmode="decimal" placeholder="0"> M <span id="impLbl"></span></label>
+<button id="fIX">clear</button><div class="sub" id="impNote"></div></div>
+<div class="tabs" id="tabs"><button data-tab="al" class="on">Alarms</button><button data-tab="co" id="tabCoB" hidden>Top combinations</button></div>
+<div class="card" id="tabAl">
 <div class="filters">
+<label>View<select id="fV"><option value="list">List</option><option value="seg">By segment</option></select></label>
 <label>Timeframe<select id="fT"></select></label>
 <label>Metric<select id="fM"></select></label>
 <label>Label<select id="fL"><option value="">All</option><option value="broad">Broad</option><option value="few">Driven by few</option></select></label>
+<label id="sortL">Sort<select id="fS"><option value="s">strongest first</option><option value="m">money above normal</option></select></label>
 <label>Search<input id="fQ" placeholder="segment or value"></label>
 </div>
 <div class="count" id="cnt"></div>
 <div id="list"></div>
 </div>
-<div class="sub">Only increases are flagged. Click an alarm for the evidence, the entities behind it and the drill-down.</div>
+<div class="card" id="tabCo" hidden>
+<div class="sub" id="coDesc" style="margin:0 0 8px"></div>
+<div class="filters">
+<label>Metric<select id="cM"></select></label>
+<label>Label<select id="cL"><option value="">All</option><option value="broad">Broad</option><option value="few">Driven by few</option></select></label>
+<label>Search<input id="cQ" placeholder="column or value"></label>
+</div>
+<div class="count" id="ccnt"></div>
+<div id="clist"></div>
+</div>
+<div class="sub">Only increases are flagged. Click an alarm or a combination for the evidence, every metric, the entities behind it and the drill-down.</div>
 </main>
 <div class="ov" id="ov" hidden><div class="modal" role="dialog" aria-modal="true"><div class="mh"><div id="mH"></div>
 <button class="x" id="mX" aria-label="Close">×</button></div><div id="mB"></div></div></div>
@@ -1501,31 +1883,85 @@ const nF = A.filter(a=>a.label==='few').length, nB = A.filter(a=>a.label==='broa
 $('#sum').innerHTML = `<span class="pill">${A.length} alarm(s)</span><span class="pill broad">${nB} broad</span><span class="pill few">${nF} driven by few</span>`;
 const opts = (sel, vals) => { sel.innerHTML = '<option value="">All</option>'+vals.map(v=>`<option>${esc(v)}</option>`).join(''); };
 opts($('#fT'), M.timeframes.map(t=>t.name)); opts($('#fM'), M.metrics.map(m=>m.name));
-function render(){
-  const t=$('#fT').value, m=$('#fM').value, l=$('#fL').value, q=$('#fQ').value.trim().toLowerCase();
-  const L = A.filter(a=>(!t||a.timeframe===t)&&(!m||a.metric===m)&&(!l||a.label===l)&&(!q||(a.seg+' '+a.val).toLowerCase().includes(q)));
-  $('#cnt').textContent = `${L.length} of ${A.length} alarm(s), strongest first`;
-  $('#list').innerHTML = L.length ? L.map(a=>`<button class="al ${a.label==='few'?'few':''}" data-k="${esc(a.akey)}">
-    <div class="t">${esc(a.seg)} = ${esc(a.val)} <span>· ${esc(a.metric)}${esc(unitL(a.unit))}${a.stat==='share'?' (share)':''}</span></div>
-    <div class="m"><span>${esc(a.timeframe)}${a.period?' · '+esc(a.period):''}</span><span><b>${fV(a,a.value)}</b> vs ${fV(a,a.base)}</span><span>${strength(a)}</span>${labHtml(a)}</div></button>`).join('')
-    : '<div class="empty">No alarm with these filters.</div>';
-  document.querySelectorAll('.al').forEach(b=>b.onclick=()=>open_(b.dataset.k));
+// ---- impact filter (live, remembered in this browser) ----
+const CO = D.combos || [];
+const IMPL = M.impact ? M.impact.label : null;
+let MINI = 0;
+if(IMPL){
+  $('#impBox').hidden=false; $('#impLbl').textContent='('+IMPL+')';
+  let v=null; try{ v=localStorage.getItem('sgm_min_impact_m'); }catch(e){}
+  if(v==null && M.min_impact!=null) v=String(M.min_impact/1e6);
+  if(v) $('#fI').value=v;
 }
-['#fT','#fM','#fL'].forEach(s=>$(s).onchange=render); $('#fQ').oninput=render; render();
+const readMin = () => { const x=parseFloat(String($('#fI').value).replace(/[,\s]/g,'')); MINI = isFinite(x)&&x>0 ? x*1e6 : 0; };
+const impOk = a => !IMPL || !MINI || (a.impact!=null && a.impact>=MINI);
+const impTxt = a => IMPL && a.impact!=null ? `<span>${esc(IMPL)} <b>${fN(a.impact)}</b>${a.impact_excess!=null?' · '+(a.impact_excess>=0?'+':'')+fN(a.impact_excess)+' above normal':''}</span>` : '';
+function onImp(){ readMin(); try{ localStorage.setItem('sgm_min_impact_m', $('#fI').value); }catch(e){} render(); renderCo(); }
+if(IMPL){ $('#fI').oninput=onImp; $('#fIX').onclick=()=>{ $('#fI').value=''; onImp(); }; readMin(); }
+else $('#sortL').hidden=true;
+const title = a => a.title ? a.title : `${a.seg} = ${a.val}`;
+const card = a => `<button class="al ${a.label==='few'?'few':''}" data-k="${esc(a.akey)}">
+    <div class="t">${esc(title(a))} <span>· ${esc(a.metric)}${esc(unitL(a.unit))}${a.stat==='share'?' (share)':''}</span></div>
+    <div class="m"><span>${esc(a.timeframe)}${a.period?' · '+esc(a.period):''}</span><span><b>${fV(a,a.value)}</b> vs ${fV(a,a.base)}</span><span>${strength(a)}</span>${impTxt(a)}${labHtml(a)}</div></button>`;
+function render(){
+  const t=$('#fT').value, m=$('#fM').value, l=$('#fL').value, q=$('#fQ').value.trim().toLowerCase(), view=$('#fV').value;
+  let L = A.filter(a=>(!t||a.timeframe===t)&&(!m||a.metric===m)&&(!l||a.label===l)&&(!q||(a.seg+' '+a.val).toLowerCase().includes(q))&&impOk(a));
+  if($('#fS').value==='m') L = L.slice().sort((p,r)=>(r.impact_excess??-Infinity)-(p.impact_excess??-Infinity));
+  const hid = A.length - A.filter(impOk).length;
+  $('#impNote').textContent = IMPL ? (MINI ? `${hid} alarm(s) and ${CO.length-CO.filter(impOk).length} combination(s) below ${fN(MINI)} hidden.` : `Type a number to hide alarms whose ${IMPL} in the scored period is below it.`) : '';
+  if(view==='seg'){
+    const G = new Map();
+    L.forEach(a=>{ const k=a.seg+'\u0001'+a.val; if(!G.has(k)) G.set(k,[]); G.get(k).push(a); });
+    const groups=[...G.values()].sort((p,r)=>new Set(r.map(x=>x.metric)).size-new Set(p.map(x=>x.metric)).size);
+    $('#cnt').textContent = `${groups.length} segment value(s) with ${L.length} alarm(s); most metrics rising first`;
+    $('#list').innerHTML = groups.length ? groups.map(g=>{ const a=g[0], ms=[...new Set(g.map(x=>x.metric+unitL(x.unit)))];
+      const few=g.find(x=>x.label==='few'), imp=Math.max(...g.map(x=>x.impact_excess??-Infinity));
+      return `<button class="al ${few?'few':''}" data-k="${esc(a.akey)}"><div class="t">${esc(a.seg)} = ${esc(a.val)} <span>· ${ms.length} metric(s) up</span></div>
+        <div class="m">${ms.map(x=>`<span class="mchip">${esc(x)} ↑</span>`).join('')}${IMPL&&isFinite(imp)?`<span>up to <b>${fN(imp)}</b> above normal</span>`:''}${few?labHtml(few):''}</div></button>`; }).join('')
+      : '<div class="empty">No alarm with these filters.</div>';
+  } else {
+    $('#cnt').textContent = `${L.length} of ${A.length} alarm(s), ${$('#fS').value==='m'?'most money above normal':'strongest'} first`;
+    $('#list').innerHTML = L.length ? L.map(card).join('') : '<div class="empty">No alarm with these filters.</div>';
+  }
+  document.querySelectorAll('#list .al').forEach(b=>b.onclick=()=>open_(b.dataset.k));
+}
+function renderCo(){
+  if(!M.combos) return;
+  const m=$('#cM').value, l=$('#cL').value, q=$('#cQ').value.trim().toLowerCase();
+  const L = CO.filter(a=>(!m||(a.metrics_up||[a.metric]).includes(m))&&(!l||a.label===l)&&(!q||a.val.toLowerCase().includes(q))&&impOk(a));
+  $('#ccnt').textContent = `${L.length} of ${CO.length} combination(s), most money above normal first`;
+  $('#clist').innerHTML = L.length ? L.map(a=>card(a).replace('<span>'+esc(a.timeframe)+'</span>',
+      (a.metrics_up||[a.metric]).map(x=>`<span class="mchip">${esc(x)} ↑</span>`).join('') + (a.hidden_below&&a.hidden_below.length?`<span>covers ${a.hidden_below.length} broader</span>`:''))).join('')
+    : '<div class="empty">No combination with these filters.</div>';
+  document.querySelectorAll('#clist .al').forEach(b=>b.onclick=()=>open_(b.dataset.k));
+}
+['#fT','#fM','#fL','#fV','#fS'].forEach(s=>$(s).onchange=render); $('#fQ').oninput=render; render();
+if(M.combos){
+  $('#tabCoB').hidden=false; $('#tabCoB').textContent=`Top combinations (${CO.length})`;
+  $('#coDesc').innerHTML = `Every combination of up to ${M.combos.depth} of <b>${M.combos.cols.map(esc).join(', ')}</b>, ${esc(M.combos.desc)}. Kept when significantly up on a metric (q ≤ ${M.cfg.q}, odds ratio ≥ ${M.cfg.or_min}); ranked by money above normal. A broader combination is hidden when a more specific one holds ≥ ${Math.round(M.combos.explained*100)}% of its money above normal.`;
+  opts($('#cM'), [...new Set(CO.flatMap(a=>a.metrics_up||[a.metric]))]);
+  ['#cM','#cL'].forEach(s=>$(s).onchange=renderCo); $('#cQ').oninput=renderCo; renderCo();
+}
+document.querySelectorAll('#tabs button').forEach(b=>b.onclick=()=>{
+  document.querySelectorAll('#tabs button').forEach(x=>x.classList.toggle('on',x===b));
+  $('#tabAl').hidden = b.dataset.tab!=='al'; $('#tabCo').hidden = b.dataset.tab!=='co'; });
 
 let CUR=null, ALT=null, DRAWN=null;
-function open_(k){ CUR = A.find(a=>a.akey===k); ALT=null; SEL=null; DRAWN=null; $('#ov').hidden=false; document.body.style.overflow='hidden'; draw(); }
+function open_(k){ CUR = A.find(a=>a.akey===k) || CO.find(a=>a.akey===k); ALT=null; SEL=null; DRAWN=null; $('#ov').hidden=false; document.body.style.overflow='hidden'; draw(); }
 function close_(){ $('#ov').hidden=true; document.body.style.overflow=''; }
 $('#mX').onclick=close_; $('#ov').onclick=e=>{ if(e.target.id==='ov') close_(); };
 document.addEventListener('keydown',e=>{ if(e.key==='Escape') close_(); });
 
 function evidence(a){
   const box=(l,v)=>`<div><small>${l}</small><b>${v}</b></div>`;
+  return evidence0(a, box) + (IMPL && a.impact!=null ? box(esc(IMPL), fN(a.impact)) + box('money above normal', (a.impact_excess>=0?'+':'')+fN(a.impact_excess)) : '');
+}
+function evidence0(a, box){
   if(a.test==='z') return box(a.period+' value', fV(a,a.value)) + box('baseline mean', fV(a,a.base)) + box('z', a.z>=99?'∞':a.z.toFixed(2)) +
     box(a.stat==='rate'?'flagged / base':'volume', a.den!=null?fN(a.num)+' / '+fN(a.den):fN(a.n)) + box('baseline periods', a.n_base);
   if(a.test==='rank') return box('recent daily '+(a.mtype==='sum'?'total':'mean'), fN(a.value)) + box('base daily', fN(a.base)) + box('p · q', fQ(a.p)+' · '+fQ(a.q)) + box('rows in recent', fN(a.n));
   const r1 = a.tf_type==='peers' ? 'this value' : 'recent', r2 = a.tf_type==='peers' ? 'rest of '+a.seg : 'base';
-  const what = a.stat==='share' ? ['in segment','rest of column'] : ['flagged','not flagged'];
+  const what = a.stat==='share' ? (a.tf_type==='combo' ? ['in combination','all other rows'] : ['in segment','rest of column']) : ['flagged','not flagged'];
   return box(r1, fV(a,a.value)) + box(r2, fV(a,a.base)) + box('p · q', fQ(a.p)+' · '+fQ(a.q)) + box('odds ratio', (a.or||0).toFixed(2)) +
     `<div style="grid-column:1/-1"><div class="wrap"><table><tr><th></th><th class="num">${what[0]}</th><th class="num">${what[1]}</th></tr>
     <tr><td>${r1}</td><td class="num">${fN(a.a)}</td><td class="num">${fN(a.b)}</td></tr><tr><td>${r2}</td><td class="num">${fN(a.c)}</td><td class="num">${fN(a.d)}</td></tr></table></div></div>`;
@@ -1598,13 +2034,20 @@ function selHtml(a){
 }
 function draw(){
   const a=CUR;
-  $('#mH').innerHTML = `<div class="mt">${esc(a.seg)} = ${esc(a.val)} <span>· ${esc(a.metric)}${esc(unitL(a.unit))}${a.stat==='share'?' (share)':''}</span></div>
+  $('#mH').innerHTML = `<div class="mt">${esc(title(a))} <span>· ${esc(a.metric)}${esc(unitL(a.unit))}${a.stat==='share'?' (share)':''}</span></div>
     <div class="sub">${esc(a.timeframe)}${a.period?' · '+esc(a.period):''} · ${a.test==='z'?'z-score':a.test==='fisher'?'Fisher exact, one-sided':'rank test, one-sided'}</div>`;
   let h = `<div class="ev">${evidence(a)}</div>`;
   const C=a.conc||{}, ents=Object.keys(C);
   if(a.label==='few'){ const d=C[a.driven_by], w=d.without||{};
     h+=`<div class="verdict few">Driven by few: ${esc(a.driven_by)} ${esc(d.few.ids.join(', '))}<span>They hold ${shareTxt(d.few.share)}. Without them: ${a.test==='z'?'z '+(w.z==null?'–':w.z.toFixed(1)):'q '+fQ(w.q)+(w.value!=null?' ('+fV(a,w.value)+' vs '+fV(a,w.base)+')':'')} → no alarm.</span></div>`; }
   else if(a.label==='broad') h+=`<div class="verdict broad">Broad<span>${ents.length?'No group of ≤ '+M.cfg.conc_max+' '+ents.join(' / ')+' explains it: it still fires without the top ones, or the rise is spread.':''}</span></div>`;
+  if(a.all_metrics && a.all_metrics.length){
+    h+=`<h3>Every metric for ${a.tf_type==='combo'?'this combination':esc(a.seg)+' = '+esc(a.val)} (${esc(a.timeframe)})</h3><div class="wrap"><table><tr><th>metric</th>${a.tf_type==='calendar'?'<th>period</th>':''}<th class="num">value</th><th class="num">normal</th><th class="num">×</th><th class="num">${a.tf_type==='calendar'?'z':'q'}</th>${IMPL?'<th class="num">above normal</th>':''}<th></th></tr>`+
+      a.all_metrics.slice().sort((p,r)=>(r.fires-p.fires)||((r.z??0)-(p.z??0))).map(r=>{ const pc = r.mtype==='rate'||r.stat==='share', f=v=>v==null?'–':pc?fP(v):fN(v);
+        return `<tr class="${r.fires?'up':''}"><td>${esc(r.metric)}${esc(unitL(r.unit||'rows'))}${r.stat==='share'?' (share)':''}</td>${a.tf_type==='calendar'?'<td>'+esc(r.period||'')+'</td>':''}<td class="num">${f(r.value)}</td><td class="num">${f(r.base)}</td><td class="num">${r.value!=null&&r.base?(r.value/r.base).toFixed(2):'–'}</td>`+
+          `<td class="num">${a.tf_type==='calendar'?(r.z==null?'–':r.z>=99?'∞':r.z.toFixed(1)):fQ(r.q)}</td>${IMPL?'<td class="num">'+(r.impact_excess==null?'–':fN(r.impact_excess))+'</td>':''}<td>${r.fires?'<b class="upt">↑ alarm</b>':''}</td></tr>`; }).join('')+'</table></div>';
+  }
+  if(a.hidden_below && a.hidden_below.length) h+=`<div class="sub" style="margin-top:8px">Also explains (hidden): ${a.hidden_below.map(esc).join('; ')}.</div>`;
   if(a.series){
     const alts = ents.filter(e=>C[e].series);
     h+='<h3>History</h3>';

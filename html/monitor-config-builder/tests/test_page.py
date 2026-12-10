@@ -11,6 +11,7 @@ ROOT = os.path.dirname(HERE)
 MON = os.path.join(ROOT, '..', '..', 'python', 'monitoring')
 sys.path[:0] = [MON, os.path.join(MON, 'tests')]
 import monitor as mo
+import segment_monitor as sgm
 from fixtures import NOW, bnpl_daily, FakeSparkCounts, date_fm, replace_sql_var
 from playwright.sync_api import sync_playwright
 
@@ -25,12 +26,14 @@ before = open(PAGE, encoding='utf-8').read()
 subprocess.run([sys.executable, os.path.join(ROOT, 'build.py')], check=True, capture_output=True)
 ok('build: the committed HTML is up to date with src/', open(PAGE, encoding='utf-8').read() == before)
 pd_js = json.loads(re.search(r'const PY_DEFAULTS=(\{.*?\});\n', before).group(1))
-ok('defaults: the page has exactly monitor.py DEFAULTS', pd_js == json.loads(json.dumps(mo.DEFAULTS)))
+ok('defaults: the page has exactly monitor.py and segment_monitor.py DEFAULTS',
+   pd_js == json.loads(json.dumps(dict(mo.DEFAULTS, segment=sgm.DEFAULTS))))
 ok('offline: no http(s) references or fetch', not re.search(r'(src|href)=["\']https?:', before) and 'fetch(' not in before)
 
 def config_of(code):
     ns = {}
-    exec(code.split('\nr = run_monitor')[0].split('\nrun_monitor(')[0], ns)
+    code = re.split(r'\n(?:r = )?run_(?:segment_)?monitor\(', code)[0]
+    exec(code.replace('from segment_monitor import run_segment_monitor\n', '').replace('from monitor import run_monitor\n', ''), ns)
     return ns['CONFIG']
 
 with sync_playwright() as p:
@@ -167,6 +170,68 @@ with sync_playwright() as p:
                            now=NOW, log=lambda *a: None)
         ok('run: the page CONFIG (count) runs and writes the report', r['ok'] and os.path.exists(r['out_path'])
            and len(r['res']) > 0, r.get('error'))
+        # ---- segment mode ----
+        pg.click('#kind button[data-kind=segment]'); pg.wait_for_timeout(60)
+        ok('segment: the default form gives a valid CONFIG with run_segment_monitor',
+           pg.inner_text('#errs').strip() == '' and 'run_segment_monitor(CONFIG' in pg.inner_text('#code') and pg.locator('#srcCard').is_hidden())
+        pg.select_option('#tail', 'run'); pg.uncheck('#imp')
+        pg.fill('[data-k=title]', 'Seg test'); pg.fill('[data-k=out_path]', os.path.join(TMP, 'segment.html'))
+        pg.fill('[data-sk=data]', 'select * from seg_pg'); pg.fill('[data-sk=date_col]', 'd')
+        pg.fill('[data-sk=as_of]', '2026-10-31'); pg.fill('[data-sk=amount_col]', 'amt')
+        pg.fill('[data-sk=imp_col]', 'amt'); pg.fill('[data-sk=imp_where]', "status = 'approved'"); pg.fill('[data-sk=imp_label]', 'approved amount')
+        pg.fill('[data-sk=segments]', 'channel, region, channel + region'); pg.fill('[data-sk=entities]', 'client_id')
+        m0 = pg.locator('#segM .item').nth(0)
+        m0.locator('[data-mf=flag]').fill('bad > 0'); m0.locator('[data-mf=units]').fill('rows, client_id')
+        pg.locator('#segM .item').nth(1).locator('[data-mf=flag]').fill('n_appl >= 3')
+        pg.locator('#segM .item').nth(2).locator('[data-mf=where]').fill("model = 'x17'")
+        pg.click('#segAddM'); m3 = pg.locator('#segM .item').nth(3)
+        m3.locator('[data-mf=name]').fill('amount'); m3.locator('[data-mf=type]').select_option('sum'); pg.wait_for_timeout(40)
+        pg.locator('#segM .item').nth(3).locator('[data-mf=col]').fill('amt')
+        pg.check('[data-sk=combo_on]'); pg.wait_for_timeout(40)
+        pg.fill('[data-sk=combo_cols]', 'channel, region, model')
+        pg.evaluate("document.querySelectorAll('details.grp').forEach(d=>d.open=true)")
+        pg.fill('[data-s=min_impact]', '100000000'); pg.locator('[data-s=min_impact]').dispatch_event('change')
+        pg.fill('[data-s=history][data-g=weekly]', '12'); pg.locator('[data-s=history][data-g=weekly]').dispatch_event('change')
+        pg.wait_for_timeout(60)
+        code = pg.inner_text('#code')
+        sc_ = config_of(code)
+        ok('segment: every part lands in CONFIG (segments with +, impact, units, sum metric, combos, settings)',
+           sc_['segments'] == ['channel', 'region', ['channel', 'region']] and sc_['impact'] == {'col': 'amt', 'where': "status = 'approved'", 'label': 'approved amount'}
+           and sc_['metrics'][0] == {'name': 'bad_rule', 'type': 'rate', 'flag': 'bad > 0', 'units': ['rows', 'client_id']}
+           and sc_['metrics'][3] == {'name': 'amount', 'type': 'sum', 'col': 'amt'} and sc_['as_of'] == '2026-10-31'
+           and sc_['combos'] == {'cols': ['channel', 'region', 'model'], 'max_depth': 3, 'recent_days': 7, 'base_days': [8, 35]}
+           and sc_['settings'] == {'history': {'daily': 60, 'weekly': 12, 'monthly': 12}, 'min_impact': 100000000}, sc_)
+        ok('segment: the CONFIG passes segment_monitor.check_config', bool(sgm.check_config(sc_)))
+        # checks
+        m3.locator('[data-mf=name]').fill('bad_rule'); pg.locator('#segAddT').click()
+        pg.locator('#segT .item').nth(3).locator('[data-tf=base_from]').fill('5')
+        pg.fill('[data-sk=as_of]', '31/10/2026')
+        e = pg.inner_text('#errs')
+        ok('segment: checks (name twice, base days, as-of format)',
+           'used twice' in e and 'recent < from' in e and 'YYYY-MM-DD' in e, e)
+        pg.locator('#segT .item').nth(3).locator('[data-ta=del]').click()
+        pg.locator('#segM .item').nth(3).locator('[data-mf=name]').fill('amount'); pg.fill('[data-sk=as_of]', '2026-10-31')
+        ok('segment: fixed -> no problems', pg.inner_text('#errs').strip() == '')
+        sc_ = config_of(pg.inner_text('#code'))
+        try:
+            import numpy as np, pandas as pd
+            spark  # noqa: from the ratio run above
+            rng = np.random.default_rng(3)
+            days = pd.date_range('2026-06-01', '2026-10-31'); n = len(days) * 300
+            dd = pd.DataFrame({'d': np.repeat(days.date, 300), 'channel': rng.choice(['app', 'web'], n), 'region': rng.choice(['n', 's'], n),
+                               'model': rng.choice(['x17', 'y5'], n), 'client_id': rng.integers(1, 3000, n).astype(str),
+                               'bad': (rng.random(n) < .03).astype(int), 'n_appl': rng.poisson(1, n), 'amt': rng.lognormal(15, .5, n),
+                               'status': rng.choice(['approved', 'rejected'], n, p=[.8, .2])})
+            hot = (pd.to_datetime(dd['d']) > pd.Timestamp('2026-10-24')) & (dd.channel == 'web') & (dd.region == 's') & (dd.model == 'x17')
+            dd.loc[hot, 'bad'] = 1
+            spark.createDataFrame(dd).createOrReplaceTempView('seg_pg')
+            rs = sgm.run_segment_monitor(sc_, spark=spark, log=lambda *a: None)
+            ok('run: the page CONFIG (segment) runs on Spark, with alarms and the planted top combination',
+               rs['ok'] and len(rs['alarms']) > 0 and rs['combos'] is not None
+               and rs['combos'][rs['combos']['shown']].iloc[0]['combination'] == 'channel = web · region = s · model = x17',
+               rs.get('error') or (rs['combos'][rs['combos']['shown']][['combination', 'metric']].head(3).to_dict('records') if rs['combos'] is not None else None))
+        except NameError:
+            R.append(('SKIP', 'run: segment CONFIG on Spark', 'pyspark not installed'))
         ok('1280px: no errors after all of it', not errs, errs[:2])
         pg.screenshot(path=os.path.join(TMP, 'page_1280.png'), full_page=True)
         ctx.close()

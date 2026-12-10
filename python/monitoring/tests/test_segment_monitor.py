@@ -11,6 +11,8 @@ Fake transactions, 1 Jun - 31 Oct 2026, about 600 a day. Planted (as of 31 Oct 2
   amount     channel = app: daily amount x3 in the last 7 days          -> rank test
   old spike  region = north: suspicious rate x5 on 20-26 Aug            -> fires only as of 26 Aug
   immature   fpd30 observable only for loans older than 30 days
+  hotspot    age 50+ x Tay Ninh x iphone17_orange: 10 a day in the last 7 days hitting bad rules, 30M approved
+             each, over many clients and sellers -> top combination; Tay Ninh x iphone17_orange hidden behind it
 """
 import os, sys, re, json, tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -61,6 +63,14 @@ def make_data(seed=7):
                            'f_pd30': (rng.random(n) < .04).astype(int),
                            'f_pd30_obs': int(d <= asof - pd.Timedelta(days=30))})
         rows.append(df)
+        if recent7:                                          # the hotspot
+            rows.append(pd.DataFrame({'txn_date': d.date(), 'channel': rng.choice(['app', 'web', 'partner'], 10),
+                                      'region': rng.choice(['north', 'south', 'central'], 10), 'product': rng.choice(['a', 'b', 'c'], 10),
+                                      'client_id': np.char.add('H', rng.integers(1, 5000, 10).astype(str)),
+                                      'seller_id': np.char.add('S', rng.integers(1, 400, 10).astype(str)),
+                                      'f_susp': 0, 'amount': 30e6, 'f_pd30': 0, 'f_pd30_obs': 0,
+                                      'age_band': '50+', 'province': 'Tay Ninh', 'model': 'iphone17_orange',
+                                      'status': 'approved', 'n_bad_rules': 2, 'n_appl_30d': 1}))
         if recent7:                                          # S_BAD in web: 12 flagged a day
             rows.append(pd.DataFrame({'txn_date': d.date(), 'channel': 'web', 'region': rng.choice(['north', 'central'], 12),
                                       'product': 'a', 'client_id': rng.integers(1, 20000, 12).astype(str),
@@ -75,7 +85,21 @@ def make_data(seed=7):
             rows.append(pd.DataFrame({'txn_date': [d.date()], 'channel': ['kiosk'], 'region': ['south'], 'product': ['a'],
                                       'client_id': ['K1'], 'seller_id': ['S9'], 'f_susp': [1], 'amount': [1e6],
                                       'f_pd30': [0], 'f_pd30_obs': [0]}))
-    return pd.concat(rows, ignore_index=True)
+    out = pd.concat(rows, ignore_index=True)
+    r2 = np.random.default_rng(seed + 1)                      # fraud-style columns for every other row
+    n = len(out)
+    fill = {'age_band': r2.choice(['<30', '30-49', '50+'], n, p=[.45, .4, .15]),
+            'province': r2.choice(['HCM', 'Ha Noi', 'Tay Ninh', 'Da Nang'], n, p=[.4, .35, .1, .15]),
+            'model': r2.choice(['iphone17_orange', 'galaxy_s25', 'oppo_a5', 'iphone16'], n, p=[.1, .3, .4, .2]),
+            'status': r2.choice(['approved', 'rejected'], n, p=[.85, .15]),
+            'n_bad_rules': (r2.random(n) < .05).astype(int), 'n_appl_30d': r2.poisson(1, n)}
+    for c, v in fill.items():
+        if c not in out.columns:
+            out[c] = v
+        else:
+            out[c] = out[c].where(out[c].notna(), pd.Series(v, index=out.index))
+    out['n_bad_rules'] = out['n_bad_rules'].astype(int); out['n_appl_30d'] = out['n_appl_30d'].astype(int)
+    return out
 
 DF = make_data()
 
@@ -88,17 +112,22 @@ CONFIG = {
     'segments': ['channel', 'region', 'product', ['channel', 'region']],
     'entities': ['client_id', 'seller_id'],
     'amount_col': 'amount',
+    'impact': {'col': 'amount', 'where': "status = 'approved'", 'label': 'approved amount'},
     'metrics': [
         {'name': 'susp', 'type': 'rate', 'flag': 'f_susp', 'units': ['rows', 'client_id']},
         {'name': 'volume', 'type': 'count'},
         {'name': 'amount', 'type': 'sum', 'col': 'amount'},
         {'name': 'fpd30', 'type': 'rate', 'flag': 'f_pd30', 'base': 'f_pd30_obs', 'min_mature': 0.8},
+        {'name': 'bad_rule', 'type': 'rate', 'flag': 'n_bad_rules > 0'},
+        {'name': 'repeat', 'type': 'rate', 'flag': 'n_appl_30d >= 3'},
+        {'name': 'hot_model', 'type': 'count', 'where': "model = 'iphone17_orange'"},
     ],
     'timeframes': [
         {'type': 'calendar', 'gran': 'weekly'},
         {'type': 'rolling', 'recent_days': 7, 'base_days': [8, 35]},
         {'type': 'peers', 'recent_days': 7},
     ],
+    'combos': {'cols': ['age_band', 'province', 'model', 'channel'], 'max_depth': 3, 'recent_days': 7, 'base_days': [8, 35]},
 }
 
 # ---------------------------------------------------------------- config checks (no Spark)
@@ -233,7 +262,8 @@ if SparkSession is not None:
     ok('share of the net rise: S_BAD holds most of web | central (C_777 59% of product c), shares can pass 100%',
        wcs['top'][0]['id'] == 'S_BAD' and wcs['top'][0]['share'] > 0.5 and abs(pa['conc']['client_id']['top'][0]['share'] - 0.59) < 0.02
        and max(shares) > 0, (wcs['top'][0], pa['conc']['client_id']['top'][0]))
-    wcw = [a for a in P['alarms'] if a['seg'] == 'channel+region' and a['val'] == 'web | central' and a['timeframe'] == 'weekly' and a['unit'] == 'rows']
+    wcw = [a for a in P['alarms'] if a['seg'] == 'channel+region' and a['val'] == 'web | central' and a['timeframe'] == 'weekly'
+           and a['unit'] == 'rows' and a['metric'] == 'susp']
     ok('min events: clients with 1 flag each never make "few" (web | central weekly)',
        len(wcw) == 1 and wcw[0]['conc']['client_id']['few'] is None and wcw[0]['label'] == 'few' and wcw[0]['driven_by'] == 'seller_id',
        wcw[0]['conc']['client_id']['few'] if wcw else 'no alarm')
@@ -242,6 +272,33 @@ if SparkSession is not None:
        and len(pa['series']['num']) == len(pa['series']['p']))
     ok('report: drill-down inside an alarm (south split by channel and product)',
        any(a['seg'] == 'region' and a['val'] == 'south' and a['drill'] and 'channel' in a['drill'] for a in P['alarms']))
+    # impact, every metric, combinations
+    south = [a for a in P['alarms'] if a['akey'] == s7['akey'].iloc[0]][0]
+    imp_s = rec[(rec.region == 'south') & (rec.status == 'approved')].amount.sum()
+    ok('impact: south approved amount in the recent window = plain pandas', abs(south['impact'] - imp_s) < 1, (south['impact'], imp_s))
+    ok('every metric: the south panel lists all metrics x units of that timeframe',
+       {r['metric'] for r in south['all_metrics']} >= {'susp', 'volume', 'bad_rule', 'repeat', 'hot_model', 'amount'})
+    cmb = r['combos']
+    first = P['combos'][0] if P['combos'] else {}
+    top1 = cmb[(cmb['combination'] == first.get('val')) & (cmb['metric'] == 'bad_rule')].iloc[0] if first else None
+    ok('combinations: the first card is 50+ x Tay Ninh x iphone17_orange, rising on bad_rule (and volume), > 1.5B above normal',
+       first.get('val') == 'age_band = 50+ · province = Tay Ninh · model = iphone17_orange' and 'bad_rule' in first['metrics_up']
+       and first['impact_excess'] > 1.5e9, [(c['val'], c['metrics_up'], round(c['impact_excess'] / 1e6)) for c in P['combos'][:5]])
+    ok('combinations: one card per combination', len({c['val'] for c in P['combos']}) == len(P['combos']))
+    par = cmb[(cmb['combination'] == 'province = Tay Ninh · model = iphone17_orange') & (cmb['metric'] == 'bad_rule')]
+    ok('combinations: the broader Tay Ninh x iphone17_orange fires but is hidden behind the specific one',
+       len(par) == 1 and bool(par['fires'].iloc[0]) and not bool(par['shown'].iloc[0])
+       and par['explained_by'].iloc[0] == top1['combination'], par[['fires', 'shown', 'explained_by']].to_dict('records'))
+    hc = rec[(rec.age_band == '50+') & (rec.province == 'Tay Ninh') & (rec.model == 'iphone17_orange')]
+    hb = base[(base.age_band == '50+') & (base.province == 'Tay Ninh') & (base.model == 'iphone17_orange')]
+    exp_tab = ((hc.n_bad_rules > 0).sum(), (hc.n_bad_rules == 0).sum(), (hb.n_bad_rules > 0).sum(), (hb.n_bad_rules == 0).sum())
+    ok('combinations: the 2x2 table = plain pandas', (top1['a'], top1['b'], top1['c'], top1['d']) == exp_tab,
+       ((top1['a'], top1['b'], top1['c'], top1['d']), exp_tab))
+    ok('combinations: spread over many clients -> Broad', first.get('label') == 'broad', first.get('label'))
+    pc1 = first
+    ok('combinations: its panel data has every metric, the entities, and the hidden broader ones',
+       {x['metric'] for x in pc1['all_metrics']} >= {'bad_rule', 'repeat', 'hot_model', 'susp'} and pc1['conc']['client_id']['top'] is not None
+       and 'province = Tay Ninh · model = iphone17_orange' in pc1['hidden_below'])
     ok('report: offline (no http/https, no fetch)', not re.search(r'(src|href)=["\']https?:', H) and 'fetch(' not in H)
 
     # as of 2 months ago
@@ -270,7 +327,7 @@ if SparkSession is not None:
     exec(open(sm.__file__, encoding='utf-8').read(), ns)
     rp = ns['run_segment_monitor'](dict(CONFIG, out_path=os.path.join(TMP, 'pasted.html')), spark=spark, log=lambda *a: None)
     ok('star import: the file pasted after `from pyspark.sql.functions import *` gives the same alarms',
-       rp['ok'] and rp['alarms'].drop(columns=['akey']).equals(al.drop(columns=['akey'])))
+       rp['ok'] and rp['alarms'].equals(al) and rp['combos'].equals(r['combos']))
 
     wk_aug = [pd.Timestamp('2026-08-03'), pd.Timestamp('2026-08-10'), pd.Timestamp('2026-08-17')]
     aug_share = c.reindex(wk_aug).sum() / tot.reindex(wk_aug).sum()
@@ -283,10 +340,10 @@ if SparkSession is not None:
                 pg = b.new_page(viewport={'width': w, 'height': 900}); errs = []
                 pg.on('pageerror', lambda e: errs.append(str(e)))
                 pg.goto('file://' + CONFIG['out_path']); pg.wait_for_timeout(200)
-                n_cards = pg.locator('.al').count()
+                n_cards = pg.locator('#list .al').count()
                 pg.select_option('#fL', 'few'); pg.wait_for_timeout(50)
-                n_few = pg.locator('.al').count()
-                pg.locator('.al').filter(has_text='product = c').first.click(); pg.wait_for_timeout(150)
+                n_few = pg.locator('#list .al').count()
+                pg.locator('#list .al').filter(has_text='product = c').filter(has_text='volume').first.click(); pg.wait_for_timeout(150)
                 body = pg.inner_text('#mB')
                 has_alt = pg.locator('#alt button').count() >= 2
                 if has_alt:
@@ -320,6 +377,28 @@ if SparkSession is not None:
                 pg.click('#selX'); pg.wait_for_timeout(50)
                 ok(f'browser {w}px: Clear removes the picked period', pg.locator('#mB .selc').count() == 0)
                 pg.keyboard.press('Escape'); pg.select_option('#fL', '')
+                pg.select_option('#fV', 'seg'); pg.wait_for_timeout(60)
+                n_seg = pg.locator('#list .al').count()
+                segs_txt = pg.inner_text('#list')
+                pg.select_option('#fV', 'list')
+                pg.fill('#fI', '1000000'); pg.wait_for_timeout(60)            # 1,000,000 M = hide everything
+                hid_all = pg.locator('#list .al').count() == 0 and 'below' in pg.inner_text('#impNote')
+                pg.reload(); pg.wait_for_timeout(150)
+                kept = pg.input_value('#fI') == '1000000' and pg.locator('#list .al').count() == 0
+                pg.click('#fIX'); pg.wait_for_timeout(60)
+                ok(f'browser {w}px: By segment groups the metrics; Min impact hides, is remembered, clears',
+                   0 < n_seg < n_cards and 'metric(s) up' in segs_txt and hid_all and kept and pg.locator('#list .al').count() == n_cards,
+                   (n_seg, hid_all, kept))
+                pg.click('#tabCoB'); pg.wait_for_timeout(60)
+                first = pg.inner_text('#clist .al >> nth=0')
+                pg.click('#clist .al >> nth=0'); pg.wait_for_timeout(120)
+                cb_body = pg.inner_text('#mB')
+                ok(f'browser {w}px: Top combinations tab, first = the hotspot, panel with every metric and the hidden broader one',
+                   '50+' in first and 'Tay Ninh' in first and 'above normal' in first and 'every metric for this combination' in cb_body.lower()
+                   and 'Also explains (hidden)' in cb_body and not errs and not pg.evaluate('document.documentElement.scrollWidth > window.innerWidth'),
+                   (first[:150], errs[:2]))
+                pg.screenshot(path=os.path.join(TMP, f'combo_{w}.png'), full_page=True)
+                pg.keyboard.press('Escape'); pg.click('#tabs button[data-tab=al]')
                 pg.screenshot(path=os.path.join(TMP, f'list_{w}.png'), full_page=False)
             b.close()
     except ImportError:

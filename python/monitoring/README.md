@@ -25,7 +25,11 @@ CONFIG = {
     'segments':   ['channel', 'region', ['seller_group', 'region']],   # a list inside = a combination
     'entities':   ['client_id', 'seller_id'], # checked for concentration
     'amount_col': 'txn_amount',               # optional, for the "or amount above" volume gate
+    'impact':     {'col': 'txn_amount', 'where': "status = 'approved'", 'label': 'approved amount'},   # optional
     'metrics': [
+        {'name': 'bad_rule', 'type': 'rate', 'flag': 'n_bad_rules > 0'},          # any SQL condition
+        {'name': 'repeat',   'type': 'rate', 'flag': 'n_appl_30d >= 3'},
+        {'name': 'hot_model', 'type': 'count', 'where': "model = 'iphone17_orange'"},
         {'name': 'susp',   'type': 'rate',  'flag': 'f_suspicious', 'units': ['rows', 'client_id']},
         {'name': 'fpd30',  'type': 'rate',  'flag': 'f_pd30', 'base': 'f_pd30_obs', 'min_mature': 0.8},
         {'name': 'volume', 'type': 'count'},
@@ -36,6 +40,8 @@ CONFIG = {
         {'type': 'rolling',  'recent_days': 7, 'base_days': [8, 35]}, # Fisher (rank test for sum / mean)
         {'type': 'peers',    'recent_days': 7},                       # Fisher: the value vs the rest of its column
     ],
+    'combos':     {'cols': ['age_band', 'province', 'model', 'shop'], 'max_depth': 3,      # optional
+                   'recent_days': 7, 'base_days': [8, 35]},
     'settings': {'z': 2.0, 'q': 0.05},       # optional: only what you change
 }
 run_segment_monitor(CONFIG, dry_run=True)    # print the windows, plan and SQL, run nothing
@@ -61,6 +67,22 @@ r = run_segment_monitor(CONFIG)              # r['alarms'] DataFrame, r['scored'
 2. The smallest group of top entities (≤ `conc_max`, 4), each with at least `conc_min_events` (2) recent events, holding ≥ `conc_share` (50%) of the rise is **removed in Spark**, and the same test is run again. This is exact, distinct clients included. The minimum of 2 events stops "a few clients with one flag each" from counting as concentration in small segments.
 3. If it no longer fires, the alarm is **Driven by few** (the entity column needing the fewest entities is named). Otherwise **Broad**: either no small group holds half of the excess, or it still fires without them. The report shows both cases, e.g. a seller holding 75% of the excess while the segment still fires without it.
 
+**Impact (`impact`):** a money column and an optional condition, e.g. the approved amount. Every alarm then shows its **impact** (the segment's money in the scored period or recent window) and its **money above normal**:
+- for a rate: the money on flagged rows, minus what the base share of flagged money predicts;
+- for a count, sum or mean: the money on its rows, minus the base level.
+
+The report gets a live **"Min impact ___ M"** box. It hides alarms and combinations below that amount, is remembered in the browser, and `min_impact` sets its starting value. The alarm list can also be sorted by money above normal.
+
+**Several fraud metrics, compared:** list as many metrics as you need. Each alarm's panel has a table of **every metric for that segment and timeframe** (value, normal, ×, z or q, money above normal, ↑ alarm). The **By segment** view groups the alarms, so a segment rising on several metrics at once is one row with a chip per metric, most metrics first.
+
+**Top combinations (`combos`):** every combination of up to `max_depth` of the listed columns, e.g. age_band = 50+ · province = Tây Ninh · model = iphone17_orange, is tested.
+- Each combination is tested on every rate and count metric, recent window vs base, with Fisher and q per metric.
+- The ones that fire are ranked by **money above normal**, one card per combination listing every metric it rises on.
+- A broader combination is hidden when a more specific one holds ≥ `combo_explained` (80%) of its money above normal; the specific one's panel lists the broader ones it covers.
+- Combinations need ≥ `combo_min_rows` (20) recent rows. `top` (50) caps the tab.
+- Each combination gets the same entity check (Broad / Driven by few, re-tested exactly without them) and the every-metric table.
+- Derived groups such as an age band are made in the data SQL (`case when age >= 50 then '50+' … end as age_band`).
+
 **The report** (offline, plain): what was tested, counts of broad and driven-by-few alarms, filters (timeframe, metric, label, search) and the alarms, strongest first. Click one for:
 - the evidence: value vs baseline, z, or the 2×2 table with p, q and odds ratio;
 - the verdict;
@@ -69,7 +91,7 @@ r = run_segment_monitor(CONFIG)              # r['alarms'] DataFrame, r['scored'
 - per entity column, who holds the excess;
 - the drill-down by the other segment columns.
 
-**Settings** (`DEFAULTS`): `history`, `recent`, `z`, `q`, `or_min`, `min_n`, `min_amt`, `min_flag`, `min_base`, `conc_share`, `conc_max`, `conc_min_events` (2), `conc_list` (entities listed, and kept per period for picking, 10), `drill`, `drill_top` (6), `max_alarms` (300, strongest analysed for concentration and drill-down), `mask_entities` (hash the ids in the report), `tz`.
+**Settings** (`DEFAULTS`): `history`, `recent`, `z`, `q`, `or_min`, `min_n`, `min_amt`, `min_flag`, `min_base`, `conc_share`, `conc_max`, `conc_min_events` (2), `conc_list` (entities listed, and kept per period for picking, 10), `drill`, `drill_top` (6), `max_alarms` (300, strongest analysed for concentration and drill-down), `mask_entities` (hash the ids in the report), `min_impact`, `combo_min_rows`, `combo_explained`, `tz`.
 
 **Spark work:** one pass per timeframe for every segment and metric together (segments unpivoted), one daily pass for rank tests, then for the alarmed values only: one pass per entity column × timeframe, one "without" pass per timeframe, and one drill-down pass per timeframe. A failure in the first passes stops the run with one `FAILED at step i/n` line; with `stop_on_error=False`, a failed concentration or drill-down step is skipped and listed in the report.
 
@@ -214,7 +236,7 @@ send_report(r, to=['team@company.com'], smtp_host='smtp.company.com', smtp_user=
 ## Tests
 
 ```bash
-python python/monitoring/tests/test_segment_monitor.py      # 53 checks; needs pyspark + java (planted cases on a local Spark)
+python python/monitoring/tests/test_segment_monitor.py      # 65 checks; needs pyspark + java (planted cases on a local Spark)
 python python/monitoring/tests/test_monitor.py              # 9 checks + both suites below again, through run_monitor
 python python/monitoring/tests/test_change_monitor.py       # 35 checks, fake Spark
 python python/monitoring/tests/test_risk_ratio_monitor.py   # 61 checks; Part B needs pyspark + java

@@ -18,6 +18,7 @@
     <div class="seg" id="kind">
       <button data-kind="ratio">Ratio<small>default ratio by segment (e.g. fpd30)</small></button>
       <button data-kind="count">Count<small>category counts and shares</small></button>
+      <button data-kind="segment">Segment<small>abnormal increases, any metrics, combinations</small></button>
     </div>
     <div class="grid" style="margin-top:10px">
       <label>Report title<input class="in" data-k="title"></label>
@@ -25,7 +26,8 @@
     </div>
   </section>
 
-  <section class="card">
+  <div id="segForm" hidden></div>
+  <section class="card" id="srcCard">
     <h2>2. Sources <span class="muted">(each one is a chip in the report)</span></h2>
     <p class="hint" id="srcHint"></p>
     <div id="sources"></div>
@@ -33,7 +35,7 @@
   </section>
 
   <section class="card">
-    <h2>3. Settings <span class="muted" id="setCount"></span></h2>
+    <h2><span id="setNo">3</span>. Settings <span class="muted" id="setCount"></span></h2>
     <p class="hint">Blank = the default (shown in grey). Only what you change goes into the config.</p>
     <div id="settings"></div>
   </section>
@@ -46,9 +48,9 @@
       <option value="run">r = run_monitor(CONFIG)</option>
       <option value="dry">run_monitor(CONFIG, dry_run=True)</option>
       <option value="none">none (CONFIG only)</option></select></label>
-      <label class="chip"><input type="checkbox" id="imp"> add <code>from monitor import run_monitor</code></label></div>
+      <label class="chip"><input type="checkbox" id="imp"> add <code id="impTxt">from monitor import run_monitor</code></label></div>
     <pre id="code"></pre>
-    <p class="hint">Paste it into the script that has <code>monitor.py</code>. Try <code>dry_run=True</code> first: it prints the plan and the SQL and runs nothing.</p>
+    <p class="hint" id="pasteHint"></p>
   </section>
   </div>
   <p class="muted foot">Works offline. Your settings stay in this browser; use Export settings to keep a copy.</p>

@@ -60,6 +60,33 @@ The handover doc for the ratio monitor's details (settings, Spark steps, what th
 
 ## Change log
 
+### 10 Dec 2026: fraud metrics compared, impact filter, top-impact combinations, Segment mode in the Config Builder
+
+**The user's words:** "Okay. So think about my needs for improvement: for count, currently we are using only one metric, right? If i want to check if any fraud happened, count all appl doesn't bring much value but if i can have other metrics, a,b,c like hit bad rules, making multiple appls before or simply picking the hottest product for encashment as the moment. So i need to be able to compare all those. And need to have a filter of impact (for example currently total approve amount of that shop in that week greater than 100M). And a separate tab of top impact entity/ segment combination that we can focus (columna || columb .., for example age from 50+ living in Tay Ninh, buying iphone 17 orange)"
+
+Then, about the Config Builder: "Oh, wait. Where is you put the current hmtl configure file? Mine doesn't look like what you describe?" (The page only covered `monitor.py`; `segment_monitor` configs were hand-written.)
+
+**Questions and answers:**
+1. Compare metrics with an every-metric table in each panel and a "By segment" view?
+2. Impact as a config money column + condition, with a live "Min impact" box in the report?
+3. Combinations tab: up to 3 listed columns, kept when significant, ranked by money above normal?
+4. Add a Segment mode to the Config Builder (recommended), or later?
+
+Answer: "Ok to all".
+
+**What was built:**
+- `segment_monitor.py`: `impact`, impact and money above normal on every test, `all_metrics` per alarm, the `combos` search, and `min_impact`, `combo_min_rows`, `combo_explained`.
+  - The combinations search is one Spark GROUPING SETS pass over all subsets up to `max_depth` plus a grand total. It runs Fisher per metric with q per metric, and collapses broader combinations when a more specific one holds ≥ 80% of the money above normal. There is one card per combination.
+  - Concentration for combinations uses one Spark pass per entity column for the shown ones; the re-test without the entities is exact by subtraction.
+- Report: the "Min impact" box, a sort by money above normal, the By segment view, the every-metric table, and the Top combinations tab.
+- Config Builder: a **Segment** mode (`src/segment.js`), with defaults read from `segment_monitor.py` at build time.
+- Tests: 65 checks in `test_segment_monitor.py`, with a planted 50+ × Tay Ninh × iphone17_orange hotspot; 32 in `test_page.py`, including running the page's segment CONFIG on Spark.
+
+**Findings while building:**
+- The same hotspot rose on volume, hot_model and bad_rule, so a per-metric list repeated it; one card per combination fixed that.
+- A 3-column search can't express a 4-attribute hotspot; it shows up as several 3-column pieces. Raise `max_depth` (up to 4) if needed.
+- Sorting with tied scores is now stable, so two runs give the same order.
+
 ### 9 Dec 2026: segment_monitor report, checked on the phone
 
 **The user's words:** "Okay, I'm checking the example, and first with this example, when I click between the tab or without top seller, it's show the same line, and why the share is greater than 100%." Then: "No, it's not. The scrolling problem is the same." and "I see the blue dot line is the one without the top seller."

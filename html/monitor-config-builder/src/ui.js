@@ -56,11 +56,11 @@ const SETS=[
     {k:'z_th',t:'float',l:'z threshold',h:'Spike when z > this, drop when z < −this.'},
     {k:'min_cnt',t:'int',l:'Min count',h:'A spike needs a count at least this; a drop needs a baseline at least this.'},
     {k:'recency_w',t:'lagw',l:'Recency weights (lag 1–5)',h:'Sort weight of z by how recent the period is.'}]},
-  {g:'Which periods count (ratio)',items:[
+  {g:'Which periods count',items:[
     {k:'min_obs',t:'int',l:'Min observed loans',h:'A period counts when observed loans ≥ this …'},
     {k:'min_amt',t:'float',l:'… or observed amount above',h:'… or the observed amount is above this. Thin periods are gaps and never flagged.'},
     {k:'min_mature',t:'float',l:'Min observable share',h:'A period is scored only when at least this share of its loans is observable (0.8 = 80%).'}]},
-  {g:'Drill-down and clients (ratio)',items:[
+  {g:'Drill-down and clients',items:[
     {k:'drill',t:'bool',l:'Drill-down',h:'Split each value by every other segment column, plus the top clients.'},
     {k:'drill_top_k',t:'int',l:'Sub-segments per split',h:'Largest sub-segments shown per split.'},
     {k:'drill_min_elig',t:'float',l:'Sub-segment: usable share',h:'Shown only if usable in at least this share of periods …'},
@@ -70,25 +70,48 @@ const SETS=[
     {k:'excl_share',t:'float',l:'Exclude option: share',h:'Offer "Excluding N clients" when a few clients hold at least this share of defaults or observed loans …'},
     {k:'excl_max',t:'int',l:'… held by at most N clients',h:'0 turns the exclude option off.'},
     {k:'mask_client',t:'bool',l:'Hide client ids',h:'Show client ids as a short hash in the report.'}]},
-  {g:'Explore tab (ratio)',items:[
+  {g:'Explore tab',items:[
     {k:'explore',t:'bool',l:'Explore tab',h:'Filter by any combination of segment values.'},
     {k:'explore_cols',t:'cols',l:'Explore columns',h:'Blank = all segment columns. Fewer columns = a smaller file.'},
     {k:'explore_max_val',t:'int',l:'Values kept per column',h:'The rest go to "(other)".'},
     {k:'explore_min_loans',t:'int',l:'Min loans per combination',h:'Smaller combinations are dropped.'},
     {k:'explore_max_rows',t:'int',l:'Max rows',h:'Cap; the minimum doubles until the data fits.'}]},
+  {g:'Alarm rules',items:[
+    {k:'z',t:'float',l:'z threshold (calendar)',h:'Calendar alarm when z > this.'},
+    {k:'q',t:'float',l:'q threshold (Fisher, rank test)',h:'Rolling / peers / combinations alarm when the Benjamini-Hochberg q ≤ this …'},
+    {k:'or_min',t:'float',l:'… and odds ratio at least',h:'Fisher only: how much higher the odds must be.'},
+    {k:'min_flag',t:'int',l:'Min flagged (Fisher)',h:'Recent flagged count needed.'},
+    {k:'min_n',t:'int',l:'Min volume',h:'Recent rows (or units) needed …'},
+    {k:'recent',t:'int',l:'Recent periods scored (calendar)',h:'Default for calendar timeframes.'},
+    {k:'history',t:'gmap',l:'History periods (calendar)',h:'Default baseline length per granularity.'}]},
+  {g:'Concentration',items:[
+    {k:'conc_share',t:'float',l:'"Driven by few": share of the rise',h:'A few entities hold at least this share of the rise …'},
+    {k:'conc_max',t:'int',l:'… held by at most N entities',h:'… and without them the test no longer fires.'},
+    {k:'conc_min_events',t:'int',l:'Events an entity needs',h:'An entity counts toward "few" only with at least this many recent events.'},
+    {k:'conc_list',t:'int',l:'Entities listed',h:'Per entity column, and kept per period for picking weeks.'},
+    {k:'drill_top',t:'int',l:'Sub-segments shown per split',h:''},
+    {k:'max_alarms',t:'int',l:'Alarms analysed',h:'The strongest ones get concentration and drill-down.'},
+    {k:'mask_entities',t:'bool',l:'Hide entity ids',h:'Show entity ids as a short hash in the report.'}]},
+  {g:'Impact and combinations',items:[
+    {k:'min_impact',t:'float',l:'"Min impact" box starts at',h:'In the impact column\'s units (e.g. 100000000 = 100M). You can change it in the report.'},
+    {k:'combo_min_rows',t:'int',l:'Rows a combination needs',h:'In the recent window.'},
+    {k:'combo_explained',t:'float',l:'Hide a broader combination at',h:'… when a more specific one holds at least this share of its money above normal.'}]},
   {g:'Report',items:[
     {k:'top_n',t:'int',l:'Rows per section on Top changes',h:''},
     {k:'spark_n',t:'int',l:'Periods in the sparkline',h:''},
     {k:'detail_n',t:'gmap',l:'Periods in the charts',h:'Periods shown when you click a value.'}]}
 ];
 const SET_BY_K={};SETS.forEach(g=>g.items.forEach(s=>SET_BY_K[s.k]=s));
+const MODES=['ratio','count','segment'];
 
 /* ---- state ---- */
 function newState(kind){kind=kind||'ratio';return {kind,title:'',out_path:'',sources:{ratio:[EX_SRC.ratio()],count:[EX_SRC.count()]},
-  settings:{ratio:{},count:{}},tail:'run',imp:false};}
+  settings:{ratio:{},count:{},segment:{}},seg:newSeg(),tail:'run',imp:false};}
 let state=newState(),storageOk=true,pending=null,lastErr=[];
 function sanitize(o){const s=newState();if(!o||typeof o!=='object')return s;
-  if(KINDS.includes(o.kind))s.kind=o.kind;
+  if(MODES.includes(o.kind))s.kind=o.kind;
+  s.seg=sanitizeSeg(o.seg);
+  if(o.settings&&o.settings.segment&&typeof o.settings.segment==='object')Object.keys(o.settings.segment).forEach(k=>{if(k in PY_DEFAULTS.segment&&SET_BY_K[k])s.settings.segment[k]=o.settings.segment[k];});
   ['title','out_path'].forEach(k=>{if(typeof o[k]==='string')s[k]=o[k];});
   KINDS.forEach(kd=>{
     if(o.sources&&Array.isArray(o.sources[kd]))s.sources[kd]=o.sources[kd].filter(x=>x&&typeof x==='object').map(x=>{
@@ -113,14 +136,23 @@ function setVal(k,v){const s=state.settings[state.kind];if(v===undefined||same(v
 
 /* ---- render: kind + header ---- */
 function renderKind(){document.querySelectorAll('#kind button').forEach(b=>b.classList.toggle('on',b.dataset.kind===state.kind));
-  $('[data-k="title"]').value=state.title;$('[data-k="title"]').placeholder=defOf('title');
-  $('[data-k="out_path"]').value=state.out_path;$('[data-k="out_path"]').placeholder='/dbfs/FileStore/'+(state.kind==='ratio'?'risk_ratio':'change')+'_monitor.html';
+  const sg=state.kind==='segment';
+  $('#srcCard').hidden=sg;$('#segForm').hidden=!sg;
+  $('#setNo').textContent=sg?'7':'3';
+  $('#tail').options[0].textContent=sg?'r = run_segment_monitor(CONFIG)':'r = run_monitor(CONFIG)';
+  $('#tail').options[1].textContent=sg?'run_segment_monitor(CONFIG, dry_run=True)':'run_monitor(CONFIG, dry_run=True)';
+  $('#impTxt').textContent=sg?'from segment_monitor import run_segment_monitor':'from monitor import run_monitor';
+  $('#pasteHint').innerHTML=sg?'Paste it into the script that has <code>segment_monitor.py</code>. Try <code>dry_run=True</code> first: it prints the windows, the plan and the SQL, and runs nothing.'
+    :'Paste it into the script that has <code>monitor.py</code>. Try <code>dry_run=True</code> first: it prints the plan and the SQL and runs nothing.';
+  $('[data-k="title"]').value=state.title;$('[data-k="title"]').placeholder=sg?'Segment monitor':defOf('title');
+  $('[data-k="out_path"]').value=state.out_path;$('[data-k="out_path"]').placeholder='/dbfs/FileStore/'+(sg?'segment':state.kind==='ratio'?'risk_ratio':'change')+'_monitor.html';
+  if(sg)return;
   $('#srcHint').innerHTML=state.kind==='ratio'
     ?'Loan-level data, one row per loan. The monitor aggregates it in Spark: <code>ratio = sum(def) / sum(obs)</code>, and by distinct clients.'
     :'A SQL template run once per granularity × column. It must contain <code>'+PLACEHOLDERS.join('</code>, <code>')+'</code> and return <code>date_name, column_name, date_value, column_value, cnt_all</code>.';}
 
 /* ---- render: sources ---- */
-function renderSources(){const L=state.sources[state.kind];
+function renderSources(){if(state.kind==='segment'){renderSeg();return;}const L=state.sources[state.kind];
   $('#sources').innerHTML=L.map((s,i)=>'<div class="item" data-i="'+i+'"><div class="ihead"><b>Source '+(i+1)+'</b><span style="flex:1"></span>'+
     (state.kind==='count'?'<button class="x" data-a="tpl">Insert template</button>':'')+
     '<button class="x" data-a="dup">Copy</button><button class="x" data-a="del"'+(L.length<2?' disabled':'')+'>Remove</button></div><div class="grid" style="margin-top:6px">'+
@@ -149,7 +181,8 @@ function renderSettings(){const open=new Set([...document.querySelectorAll('deta
   const n=Object.keys(state.settings[state.kind]).length;$('#setCount').textContent=n?'('+n+' changed)':'';}
 
 /* ---- validation ---- */
-function validate(){const errs=[],field={},L=state.sources[state.kind],names={};
+function validate(){const sg=state.kind==='segment',V=sg?validateSeg():{errs:[],field:{}};
+  const errs=V.errs,field=V.field,L=sg?[]:state.sources[state.kind],names={};
   const add=(key,msg)=>{field[key]=msg;errs.push(msg);};
   L.forEach((s,i)=>{const N='Source '+(i+1);
     SRC_FIELDS[state.kind].forEach(f=>{if(f.req&&!String(s[f.k]||'').trim())add(i+'.'+f.k,N+': '+f.label.replace(/ \(.*/,'')+' is empty.');});
@@ -185,7 +218,7 @@ function py(v,ind,intKeys){const pad=' '.repeat(ind),pad2=' '.repeat(ind+4);
   if(typeof v==='string')return pyStr(v);
   if(Array.isArray(v))return '['+v.map(x=>py(x,ind)).join(', ')+']';
   const ks=Object.keys(v);if(!ks.length)return '{}';
-  const flat=ks.every(k=>typeof v[k]!=='object'||v[k]===null);
+  const flat=ks.every(k=>typeof v[k]!=='object'||v[k]===null||(Array.isArray(v[k])&&v[k].every(x=>typeof x!=='object'||x===null)));
   const key=k=>intKeys&&/^\d+$/.test(k)?k:pyStr(k);
   if(flat&&ks.length<=6)return '{'+ks.map(k=>key(k)+': '+py(v[k],ind)).join(', ')+'}';
   return '{\n'+ks.map(k=>pad2+key(k)+': '+py(v[k],ind+4)+',').join('\n')+'\n'+pad+'}';}
@@ -201,7 +234,7 @@ function configObj(){const kd=state.kind,o={kind:kd};
   const S=state.settings[kd],out={};
   SETS.forEach(g=>g.items.forEach(s=>{if(s.k in S)out[s.k]=s.t==='gmap'||s.t==='lagw'?Object.assign({},defOf(s.k),S[s.k]):S[s.k];}));
   if(Object.keys(out).length)o.settings=out;return o;}
-function generate(){const o=configObj();let t='CONFIG = {\n';
+function generate(){if(state.kind==='segment')return generateSeg();const o=configObj();let t='CONFIG = {\n';
   Object.keys(o).forEach(k=>{
     if(k==='sources')t+="    'sources': [\n"+o.sources.map(s=>'        {\n'+Object.keys(s).map(f=>"            "+pyStr(f)+': '+py(s[f],12)+',').join('\n')+'\n        },').join('\n')+'\n    ],\n';
     else if(k==='settings')t+="    'settings': {\n"+Object.keys(o.settings).map(s=>'        '+pyStr(s)+': '+py(o.settings[s],8,SET_BY_K[s].t==='lagw')+',').join('\n')+'\n    },\n';
@@ -215,6 +248,7 @@ function generate(){const o=configObj();let t='CONFIG = {\n';
 function renderOut(){const v=validate();lastErr=v.errs;
   document.querySelectorAll('[data-e]').forEach(e=>{e.textContent=v.field[e.dataset.e]||'';});
   document.querySelectorAll('[data-f]').forEach(inp=>{const i=inp.closest('.item').dataset.i;inp.classList.toggle('bad',!!v.field[i+'.'+inp.dataset.f]);});
+  document.querySelectorAll('[data-mf]').forEach(inp=>{const i=inp.closest('.item').dataset.mi;inp.classList.toggle('bad',!!v.field['m'+i+'.'+inp.dataset.mf]);});
   $('#errs').innerHTML=v.errs.length?'<div class="errs"><b>Fix before copying:</b><ul>'+v.errs.map(e=>'<li>'+esc(e)+'</li>').join('')+'</ul></div>':'';
   $('#code').textContent=generate();$('#tail').value=state.tail;$('#imp').checked=state.imp;}
 function all(){renderKind();renderSources();renderSettings();renderOut();}
@@ -229,11 +263,12 @@ async function importFile(file){
   let o;try{o=JSON.parse(await file.text());}catch(e){return sheet('<h3>Import settings</h3><p>This file is not valid JSON.</p><div class="row-end"><button data-s="close">Close</button></div>');}
   if(!o||o.app!==APP_ID||!o.data)return sheet('<h3>Import settings</h3><p>'+(o&&o.app?'This file is from a different app ('+esc(String(o.app).slice(0,40))+').':'This is not a Monitor Config Builder settings file.')+'</p><div class="row-end"><button data-s="close">Close</button></div>');
   pending=sanitize(o.data);
-  const n=KINDS.map(k=>pending.sources[k].length+' '+k).join(' and ');
-  sheet('<h3>Import settings</h3><p>The file has '+n+' source(s).</p><ul class="muted" style="font-size:13px;padding-left:18px"><li><b>Merge</b> keeps what you have, and adds the file’s sources (new ids only) and the settings you haven’t changed.</li><li><b>Replace</b> takes everything from the file.</li></ul><div class="row-end"><button data-s="close">Cancel</button><button data-s="merge">Merge</button><button class="primary" data-s="replace">Replace</button></div>');}
+  const n=KINDS.map(k=>pending.sources[k].length+' '+k).join(' and ')+' source(s), and '+pending.seg.metrics.length+' segment-monitor metric(s)';
+  sheet('<h3>Import settings</h3><p>The file has '+n+'.</p><ul class="muted" style="font-size:13px;padding-left:18px"><li><b>Merge</b> keeps what you have, and adds the file’s sources and metrics (new names only) and the settings you haven’t changed.</li><li><b>Replace</b> takes everything from the file.</li></ul><div class="row-end"><button data-s="close">Cancel</button><button data-s="merge">Merge</button><button class="primary" data-s="replace">Replace</button></div>');}
 function merge(p){KINDS.forEach(kd=>{const have=new Set(state.sources[kd].map(s=>s.name));
-  p.sources[kd].forEach(s=>{if(!have.has(s.name))state.sources[kd].push(s);});
-  Object.keys(p.settings[kd]).forEach(k=>{if(!(k in state.settings[kd]))state.settings[kd][k]=p.settings[kd][k];});});
+  p.sources[kd].forEach(s=>{if(!have.has(s.name))state.sources[kd].push(s);});});
+  MODES.forEach(kd=>Object.keys(p.settings[kd]).forEach(k=>{if(!(k in state.settings[kd]))state.settings[kd][k]=p.settings[kd][k];}));
+  const hm=new Set(state.seg.metrics.map(m=>m.name));p.seg.metrics.forEach(m=>{if(!hm.has(m.name))state.seg.metrics.push(m);});
   if(!state.title)state.title=p.title;if(!state.out_path)state.out_path=p.out_path;}
 
 /* ---- events ---- */
