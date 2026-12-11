@@ -1,8 +1,8 @@
-# Shop resale-fraud radar
+# Merchant fraud concentration & early warning
 
-`shop_fraud_radar.ipynb` scores every shop for the *buy on credit → resell iPhone for cash → don't repay* pattern and ranks shops by money at risk.
+`merchant_fraud_workbench.ipynb` ranks shops for investigation by how concentrated the *cash loan + liquid product (e.g. iPhone) + repeat borrower* pattern is, compared with the shop's own history and the rest of the portfolio. It prioritises investigations; it is not a fraud classifier or a lending decision.
 
-- **Runs in:** the server notebook, on an existing Spark DataFrame `df` (one row per loan). Nothing leaves the cluster.
-- **Set up:** section 1 (`COLS`) maps your column names; optional columns can be `None` and their signal switches off.
-- **Outputs:** `shop_scores` (main), `rings` (customer rings across shops), `region_conc` (where flagged exposure concentrates).
-- **Explore offline:** export `shop_scores` to CSV and open it in `shop_fraud_radar.html` (Shop-level mode).
+- **Runs in:** the server notebook, on an existing Spark DataFrame `df` (one row per loan). Spark only: no pandas, NumPy, `toPandas` or UDFs. Nothing leaves the cluster.
+- **Set up:** the Configuration cell sets `AS_OF`, the window lengths, `MODELS` and `COLS` (your column names). Input is validated and the notebook stops on missing or invalid values.
+- **Outputs:** `concentration_queue` (smoothed excess over the leave-one-out portfolio rate), `impact_queue` (flagged principal), `robust_queue` (median/MAD robust score, 0–100).
+- **Status:** not yet run on Spark; test on an approved internal sample first.
