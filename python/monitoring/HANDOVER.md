@@ -60,6 +60,20 @@ The handover doc for the ratio monitor's details (settings, Spark steps, what th
 
 ## Change log
 
+### 11 Dec 2026: speed (cache) and a minimum number of hits
+
+**The user's words:** "Hi, it ran too long for 5M data. And can we also have condition when cnt too small? When I filter the amount, I see the hit is 2 compare with 0."
+
+**Questions and answers:** proposed caching the data once (and asked for the step times and config size to target the slowest step), one minimum number of hits for every test (5), and listing the cases with too few hits greyed in the report. Answer: "Ok". The step times weren't sent yet.
+
+**What was built:**
+- `_wide(...).cache()` plus a count to materialise it ("data read and cached"); `unpersist()` at the end and on a stop.
+- `min_hits` (5) on every test (calendar, Fisher, rank, combinations, and the re-tests without entities); `hits` column; `few_hits` lists in the report under alarms and combinations.
+- `min_hits` in the Config Builder.
+- 72 + 32 checks.
+
+**Not measured on 5M rows here.** If it's still slow, the printed step times show which pass dominates. Likely next levers: lower `max_alarms`, fewer combination columns or a lower `max_depth`, no distinct `units`, or a shorter `history`.
+
 ### 10 Dec 2026: alarm_keys, to join back to the data
 
 **The user's words:** "And I want to output a df having the detail of this. Like I may want to join back to my original data for another dashboard". Then: "Well, I want to have a column that have the explicit code on joining. For example, the result table will return me the region. The column will have the join like region equal to region, because I will declare we have the columns declared in the config, right? And the next column will be basically the where condition, where column equal to and the date between day from and day to, if you get what I mean." "Does that make sense?"

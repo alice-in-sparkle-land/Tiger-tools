@@ -44,6 +44,8 @@ DEFAULTS = {
     'min_n':        4,           # volume gate: recent denominator (rows or units) >= this ...
     'min_amt':      None,        # ... or recent amount above this (needs amount_col); None = count rule only
     'min_flag':     3,           # Fisher: recent flagged count >= this
+    'min_hits':     5,           # every test: at least this many hits in the scored period / window (flagged rows for a
+                                 # rate, rows for a count, rows with an amount for sum / mean); fewer -> 'too few hits'
     'min_base':     6,           # calendar: usable baseline periods needed
     'conc_share':   0.5,         # 'driven by few': <= conc_max entities hold >= this share of the excess ...
     'conc_max':     4,           # ... and the test no longer fires without them
@@ -660,7 +662,10 @@ def score_combos(C, cb, metrics, cfg):
         tt = df['tested'].values
         if tt.any():
             df.loc[tt, 'q'] = bh_qvalues(df.loc[tt, 'p'].values)
-        df['fires'] = df['tested'] & (df['q'] <= cfg['q']) & (df['or'] >= cfg['or_min']) & (df['value'] > df['base'])
+        up = df['tested'] & (df['q'] <= cfg['q']) & (df['or'] >= cfg['or_min']) & (df['value'] > df['base'])
+        df['hits'] = df['a']
+        df['fires'] = up & (df['a'] >= cfg['min_hits'])
+        df['few_hits'] = up & (df['a'] < cfg['min_hits'])
         imp_r, imp_b = R['imp'].values, B['imp'].values
         if m['type'] == 'rate':
             with np.errstate(divide='ignore', invalid='ignore'):
@@ -745,7 +750,7 @@ def combo_concentration(E, row, m, cfg, family_p):
         q = _q_in_family(p, family_p, row['p']) if ok_gate else np.nan
         v2 = a2 / nr2 if nr2 > 0 else np.nan
         b2v = c2 / nb2 if nb2 > 0 else np.nan
-        fires = ok_gate and pd.notna(q) and q <= cfg['q'] and orr >= cfg['or_min'] and v2 > b2v
+        fires = ok_gate and pd.notna(q) and q <= cfg['q'] and orr >= cfg['or_min'] and v2 > b2v and a2 >= cfg['min_hits']
         res['without'] = {'p': _nz(p, 8), 'q': _nz(q, 6), 'or': _nz(orr, 3), 'value': _nz(v2), 'base': _nz(b2v),
                           'fires': bool(fires)}
     return res
@@ -837,7 +842,10 @@ def score_calendar(agg, keys, m, u, t, per, cfg):
                                       'num': num[p].values, 'den': den[p].values if den is not None else np.nan,
                                       'n': n[p].values, 'amt': amt[p].values, 'n_base': nb.values}))
     out = pd.concat(rows, ignore_index=True)
-    out['fires'] = (out['z'] > cfg['z']) & out['value'].notna()
+    out['hits'] = out['n'] if m['type'] in ('sum', 'mean') else out['num']
+    up = (out['z'] > cfg['z']) & out['value'].notna()
+    out['fires'] = up & (out['hits'] >= cfg['min_hits'])
+    out['few_hits'] = up & (out['hits'] < cfg['min_hits'])
     w = {1: 1.0, 2: 0.8, 3: 0.6}
     out['strength'] = out['z'].fillna(-99).clip(upper=99) * out['lag'].map(lambda L: w.get(L, 0.5))
     out = out.sort_values(['fires', 'strength'], ascending=[False, False], kind='mergesort').drop_duplicates('_key')
@@ -901,6 +909,7 @@ def score_window(agg, keys, m, u, t, cfg, rest=None):
     out['p'] = np.where(gate, fisher_greater(out['a'], out['b'], out['c'], out['d']), np.nan)
     out['or'] = odds_ratio(out['a'], out['b'], out['c'], out['d'])
     out['stat'] = 'share' if m['type'] == 'count' else 'rate'
+    out['hits'] = out['a']
     return out
 
 
@@ -961,7 +970,7 @@ def score_rank(daily, keys, m, t, as_of, cfg):
         amt = s[f'a{i}'].reindex(rdays).fillna(0).sum()
         tested = bool(_gate(np.array([n]), np.array([amt]), cfg)[0]) and len(xr) >= 3 and len(xb) >= 3
         p = mannwhitney_greater(xr, xb) if tested else np.nan
-        rows.append({'_key': k, 'n': n, 'amt': amt, 'value': float(np.mean(xr)) if len(xr) else np.nan,
+        rows.append({'_key': k, 'n': n, 'hits': n, 'amt': amt, 'value': float(np.mean(xr)) if len(xr) else np.nan,
                      'base': float(np.mean(xb)) if len(xb) else np.nan, 'tested': tested, 'p': p,
                      'or': np.nan, 'stat': m['type'], 'a': np.nan, 'b': np.nan, 'c': np.nan, 'd': np.nan})
     return pd.DataFrame(rows)
@@ -1016,8 +1025,9 @@ def _finish_window(df, cfg, family_cols):
     for _, idx in df[df['tested']].groupby(family_cols).groups.items():
         df.loc[idx, 'q'] = bh_qvalues(df.loc[idx, 'p'].values)
     is_fisher = df['stat'].isin(['rate', 'share'])
-    df['fires'] = df['tested'] & (df['q'] <= cfg['q']) & (df['value'] > df['base']) & \
-        (~is_fisher | (df['or'] >= cfg['or_min']))
+    up = df['tested'] & (df['q'] <= cfg['q']) & (df['value'] > df['base']) & (~is_fisher | (df['or'] >= cfg['or_min']))
+    df['fires'] = up & (df['hits'] >= cfg['min_hits'])
+    df['few_hits'] = up & (df['hits'] < cfg['min_hits'])
     df['z'] = [z_of_p(p) if pd.notna(p) else np.nan for p in df['p']]
     df['strength'] = df['z'].fillna(-99)
     return df
@@ -1215,6 +1225,10 @@ def run_segment_monitor(config, spark=None, sql_var=None, replace_sql_var=None, 
             log(f"\nFAILED at step {k}/{n_steps}: {lab(kind, t)}: {first}")
             log(f"  not run: {', '.join(rest + (['...'] if n_steps - k > 10 else [])) or '-'}")
             result.update(failed_step=k, failed_at=lab(kind, t), error=msg)
+            try:
+                wide.unpersist()
+            except Exception:
+                pass
             return True
         result['failed'].append(f"{lab(kind, t)}: {first[:200]}")
         log(f"  {k:>3}/{n_steps} {lab(kind, t)}: FAILED, skipped ({first[:200]})")
@@ -1224,7 +1238,10 @@ def run_segment_monitor(config, spark=None, sql_var=None, replace_sql_var=None, 
     log('\n[1/4] aggregate in Spark')
     try:
         sdf = spark.sql(q) if isinstance(q, str) else q
-        wide = _wide(sdf, config, metrics, segs, ents, start, as_of)
+        wide = _wide(sdf, config, metrics, segs, ents, start, as_of).cache()     # read the data once, reuse it
+        st = time.time()
+        n_rows = wide.count()
+        log(f"  data read and cached: {n_rows:,} rows from {start:%Y-%m-%d} to {as_of:%Y-%m-%d} ({time.time() - st:.1f}s)")
     except Exception as e:
         fail(1, 'aggregate', tfs[0], e, True)
         return result
@@ -1293,18 +1310,22 @@ def run_segment_monitor(config, spark=None, sql_var=None, replace_sql_var=None, 
     if not scored:
         log('Nothing could be tested (too little data or history for these settings).')
         result['error'] = 'nothing tested'
+        wide.unpersist()
         return result
     sc = pd.concat(scored, ignore_index=True)
-    for c in ('lag', 'period', 'sd', 'n_base', 'num', 'den', 'a', 'b', 'c', 'd', 'q', 'p', 'or', 'impact', 'impact_excess'):
+    for c in ('lag', 'period', 'sd', 'n_base', 'num', 'den', 'a', 'b', 'c', 'd', 'q', 'p', 'or', 'impact', 'impact_excess', 'hits'):
         if c not in sc.columns:
             sc[c] = np.nan
     sc['fires'] = sc['fires'].fillna(False).astype(bool)
+    sc['few_hits'] = (sc['few_hits'].fillna(False).astype(bool) if 'few_hits' in sc.columns else False) & ~sc['fires']
     sc = sc.sort_values(['fires', 'strength', 'timeframe', 'metric', 'unit', '_sn', '_sv'],
                         ascending=[False, False, True, True, True, True, True], kind='mergesort').reset_index(drop=True)
     al = sc[sc['fires']].copy()
     al['akey'] = al['timeframe'] + '|' + al['metric'] + '|' + al['unit'] + '|' + al['_sn'] + '|' + al['_sv']
+    nfh = int(sc['few_hits'].sum())
     log(f"  {len(sc):,} tests; {len(al):,} alarm(s)" +
-        (f" ({', '.join(f'{n} {k}' for k, n in al['timeframe'].value_counts().items())})" if len(al) else ''))
+        (f" ({', '.join(f'{n} {k}' for k, n in al['timeframe'].value_counts().items())})" if len(al) else '') +
+        (f"; {nfh} more with fewer than {cfg['min_hits']} hits (not alarms)" if nfh else ''))
 
     # ---- 3. concentration + drill-down ----
     log('\n[3/4] concentration (without the top entities) and drill-down')
@@ -1408,7 +1429,9 @@ def run_segment_monitor(config, spark=None, sql_var=None, replace_sql_var=None, 
                 per = periods[(t['name'], m['name'])]
                 zz, ser = _z_at(sub, m, u, per, per[:-t['recent']], a['period'], a['stat'], cfg, A, a)
                 wo_series[vid] = {'v': ser}
-                wo_res[vid] = {'z': _nz(zz, 2), 'fires': bool(zz is not None and zz > cfg['z'])}
+                hc = _cols(m, u)[2] if m['type'] in ('sum', 'mean') else _cols(m, u)[0]
+                hits_wo = sub[sub['_bk'] == a['period']][hc].sum()
+                wo_res[vid] = {'z': _nz(zz, 2), 'fires': bool(zz is not None and zz > cfg['z'] and hits_wo >= cfg['min_hits'])}
             elif t['type'] == 'rolling' and m['type'] in ('sum', 'mean'):
                 dd = wd[wd['_vid'] == vid].copy() if wd is not None else pd.DataFrame()
                 if dd.empty:
@@ -1419,7 +1442,7 @@ def run_segment_monitor(config, spark=None, sql_var=None, replace_sql_var=None, 
                 fam = sc[(sc['timeframe'] == t['name']) & (sc['metric'] == a['metric']) & (sc['unit'] == u) &
                          (sc['stat'] == a['stat']) & sc['tested']]['p'].values
                 q = _q_in_family(r0['p'], fam, a['p']) if r0['tested'] else np.nan
-                ok = bool(r0['tested']) and pd.notna(q) and q <= cfg['q'] and r0['value'] > r0['base']
+                ok = bool(r0['tested']) and pd.notna(q) and q <= cfg['q'] and r0['value'] > r0['base'] and r0['hits'] >= cfg['min_hits']
                 wo_res[vid] = {'p': _nz(r0['p'], 8), 'q': _nz(q, 6), 'value': _nz(r0['value']), 'base': _nz(r0['base']),
                                'fires': bool(ok)}
             else:
@@ -1430,7 +1453,7 @@ def run_segment_monitor(config, spark=None, sql_var=None, replace_sql_var=None, 
                 fam = sc[(sc['timeframe'] == t['name']) & (sc['metric'] == a['metric']) & (sc['unit'] == u) &
                          (sc['stat'] == a['stat']) & sc['tested']]['p'].values
                 q = _q_in_family(p, fam, a['p']) if tested else np.nan
-                ok = tested and pd.notna(q) and q <= cfg['q'] and orr >= cfg['or_min'] and w['value'] > w['base']
+                ok = tested and pd.notna(q) and q <= cfg['q'] and orr >= cfg['or_min'] and w['value'] > w['base'] and w['a'] >= cfg['min_hits']
                 wo_res[vid] = {'p': _nz(p, 8), 'q': _nz(q, 6), 'or': _nz(orr, 3), 'value': _nz(w['value']),
                                'base': _nz(w['base']), 'a': _nz(w['a'], 2), 'n': _nz(w['n'], 2), 'fires': bool(ok)}
     for akey, info in conc.items():
@@ -1561,7 +1584,7 @@ def run_segment_monitor(config, spark=None, sql_var=None, replace_sql_var=None, 
     # ---- 4. report ----
     log('\n[4/4] write report')
     cols_out = ['timeframe', 'tf_type', 'metric', 'mtype', 'unit', 'stat', '_sn', '_sv', 'period', 'lag', 'value', 'base',
-                'z', 'p', 'q', 'or', 'n', 'amt', 'num', 'den', 'a', 'b', 'c', 'd', 'n_base', 'impact', 'impact_excess',
+                'z', 'p', 'q', 'or', 'n', 'hits', 'amt', 'num', 'den', 'a', 'b', 'c', 'd', 'n_base', 'impact', 'impact_excess',
                 'test', 'label', 'driven_by', 'entities', 'akey']
     alarms = al[cols_out].rename(columns={'_sn': 'segment', '_sv': 'value_of_segment'})
     alarms['period'] = [fmt_period(p, t_) if isinstance(p, pd.Timestamp) else None
@@ -1571,7 +1594,7 @@ def run_segment_monitor(config, spark=None, sql_var=None, replace_sql_var=None, 
         'meta': {'title': title, 'as_of': as_of.strftime('%Y-%m-%d'), 'start': start.strftime('%Y-%m-%d'),
                  'generated': pd.Timestamp.now(tz=cfg['tz']).strftime('%Y-%m-%d %H:%M'),
                  'n_tests': int(len(sc)), 'n_alarms': int(len(al)), 'failed': result['failed'],
-                 'cfg': {k: cfg[k] for k in ('z', 'q', 'or_min', 'min_n', 'min_amt', 'min_flag', 'min_base',
+                 'cfg': {k: cfg[k] for k in ('z', 'q', 'or_min', 'min_n', 'min_amt', 'min_flag', 'min_base', 'min_hits',
                                              'conc_share', 'conc_max', 'conc_min_events', 'conc_list')},
                  'segments': [s['name'] for s in segs], 'entities': ents,
                  'metrics': [{'name': m['name'], 'type': m['type'], 'units': m['units']} for m in metrics],
@@ -1585,6 +1608,15 @@ def run_segment_monitor(config, spark=None, sql_var=None, replace_sql_var=None, 
                              'explained': cfg['combo_explained']} if cb else None)},
         'alarms': [],
         'combos': combo_recs,
+        'few_hits': [{'seg': r_['_sn'], 'val': r_['_sv'], 'metric': r_['metric'], 'unit': r_['unit'], 'stat': r_['stat'],
+                      'mtype': r_['mtype'], 'timeframe': r_['timeframe'],
+                      'period': fmt_period(r_['period'], _gran_of(tfs, r_['timeframe'])) if isinstance(r_['period'], pd.Timestamp) else None,
+                      'value': r_['value'], 'base': r_['base'], 'hits': r_['hits'], 'z': r_['z'], 'q': r_['q'], 'test': r_['test']}
+                     for _, r_ in sc[sc['few_hits']].head(200).iterrows()],
+        'few_hits_combos': ([{'val': combo_label(r_['combo']), 'metric': r_['metric'], 'stat': r_['stat'], 'mtype': r_['mtype'],
+                              'value': r_['value'], 'base': r_['base'], 'hits': r_['a'], 'q': r_['q']}
+                             for _, r_ in cs_all[cs_all['few_hits'] & ~cs_all['fires']].sort_values('impact_excess', ascending=False).head(100).iterrows()]
+                            if cs_all is not None and len(cs_all) else []),
     }
     for _, a in al.iterrows():
         rec = {k: a[k] for k in ('akey', 'timeframe', 'tf_type', 'metric', 'mtype', 'unit', 'stat', 'test', 'label',
@@ -1624,6 +1656,10 @@ def run_segment_monitor(config, spark=None, sql_var=None, replace_sql_var=None, 
         combos_df['entities'] = [lab_by.get(c + '|' + m_, {}).get('entities') for c, m_ in zip(combos_df['combination'], combos_df['metric'])]
         combos_df = combos_df.sort_values(['shown', 'impact_excess'], ascending=[False, False]).reset_index(drop=True)
     keys = alarm_keys(config, segs, tfs, metrics, al, combo_recs, cb, as_of, conc, raw_few)
+    try:
+        wide.unpersist()
+    except Exception:
+        pass
     result.update(ok=True, alarms=alarms.reset_index(drop=True), scored=scored_out, combos=combos_df, alarm_keys=keys)
     return result
 
@@ -1910,6 +1946,8 @@ padding:20px 10px;overflow-y:auto;z-index:50}.ov[hidden]{display:none}
 .imp button{font:inherit;border:1px solid var(--bd);background:var(--bg);color:var(--fg);border-radius:6px;padding:3px 9px;cursor:pointer}.imp .sub{flex-basis:100%;margin:0}
 .mchip{background:var(--upbg);color:var(--up);border-radius:9px;padding:0 7px;font-weight:600}
 tr.up td{background:var(--upbg)}.upt{color:var(--up)}
+.fewh{margin-top:10px}.fewh summary{cursor:pointer;color:var(--mut);font-weight:600;padding:4px 0}
+.al.fh{opacity:.55;cursor:default;border-left-color:var(--bd)}.al.fh:hover{border-color:var(--bd)}
 .warn{background:var(--upbg);border-color:var(--up);color:var(--up)}
 .fewrow td{background:var(--fewbg)}
 </style></head><body>
@@ -1931,6 +1969,7 @@ tr.up td{background:var(--upbg)}.upt{color:var(--up)}
 </div>
 <div class="count" id="cnt"></div>
 <div id="list"></div>
+<details class="fewh" id="fewA"><summary></summary><div></div></details>
 </div>
 <div class="card" id="tabCo" hidden>
 <div class="sub" id="coDesc" style="margin:0 0 8px"></div>
@@ -1941,6 +1980,7 @@ tr.up td{background:var(--upbg)}.upt{color:var(--up)}
 </div>
 <div class="count" id="ccnt"></div>
 <div id="clist"></div>
+<details class="fewh" id="fewC"><summary></summary><div></div></details>
 </div>
 <div class="sub">Only increases are flagged. Click an alarm or a combination for the evidence, every metric, the entities behind it and the drill-down.</div>
 </main>
@@ -1970,7 +2010,7 @@ $('#meta').textContent = `As of ${M.as_of} · data from ${M.start} · ${M.n_test
 if(M.failed && M.failed.length) $('#warn').innerHTML = '<div class="card warn"><b>Some steps failed and were skipped:</b><br>'+M.failed.map(esc).join('<br>')+'</div>';
 $('#tfs').innerHTML = M.timeframes.map(t=>`<li><b>${esc(t.name)}</b>: ${esc(t.desc)}</li>`).join('') +
   `<li>Metrics: ${M.metrics.map(m=>'<b>'+esc(m.name)+'</b> ('+m.type+(m.units.length>1||m.units[0]!=='rows'?', by '+m.units.join(' and '):'')+')').join(', ')}. Segments: ${M.segments.map(esc).join(', ')}.</li>` +
-  `<li>Alarm: z &gt; ${M.cfg.z} (calendar), or q ≤ ${M.cfg.q} with odds ratio ≥ ${M.cfg.or_min} (Fisher) · volume: n ≥ ${M.cfg.min_n}${M.cfg.min_amt!=null?' or amount > '+fN(M.cfg.min_amt):''}.</li>` +
+  `<li>Alarm: z &gt; ${M.cfg.z} (calendar), or q ≤ ${M.cfg.q} with odds ratio ≥ ${M.cfg.or_min} (Fisher) · volume: n ≥ ${M.cfg.min_n}${M.cfg.min_amt!=null?' or amount > '+fN(M.cfg.min_amt):''} · at least ${M.cfg.min_hits} hits (fewer: listed under "Too few hits").</li>` +
   (M.entities.length ? `<li>Concentration: ${M.entities.map(esc).join(', ')}. "Driven by few" = ≤ ${M.cfg.conc_max} of them, each with ≥ ${M.cfg.conc_min_events} recent events, hold ≥ ${Math.round(M.cfg.conc_share*100)}% of the rise, and without them the test no longer fires. The rise = actual − expected for the segment; one entity can hold more than all of it when others went down.</li>` : '');
 const A = D.alarms;
 const nF = A.filter(a=>a.label==='few').length, nB = A.filter(a=>a.label==='broad').length;
@@ -1996,7 +2036,7 @@ else $('#sortL').hidden=true;
 const title = a => a.title ? a.title : `${a.seg} = ${a.val}`;
 const card = a => `<button class="al ${a.label==='few'?'few':''}" data-k="${esc(a.akey)}">
     <div class="t">${esc(title(a))} <span>· ${esc(a.metric)}${esc(unitL(a.unit))}${a.stat==='share'?' (share)':''}</span></div>
-    <div class="m"><span>${esc(a.timeframe)}${a.period?' · '+esc(a.period):''}</span><span><b>${fV(a,a.value)}</b> vs ${fV(a,a.base)}</span><span>${strength(a)}</span>${impTxt(a)}${labHtml(a)}</div></button>`;
+    <div class="m"><span>${esc(a.timeframe)}${a.period?' · '+esc(a.period):''}</span><span><b>${fV(a,a.value)}</b> vs ${fV(a,a.base)}</span><span>${strength(a)}</span>${a.hits!=null?'<span>'+fN(a.hits)+' hits</span>':''}${impTxt(a)}${labHtml(a)}</div></button>`;
 function render(){
   const t=$('#fT').value, m=$('#fM').value, l=$('#fL').value, q=$('#fQ').value.trim().toLowerCase(), view=$('#fV').value;
   let L = A.filter(a=>(!t||a.timeframe===t)&&(!m||a.metric===m)&&(!l||a.label===l)&&(!q||(a.seg+' '+a.val).toLowerCase().includes(q))&&impOk(a));
@@ -2018,6 +2058,14 @@ function render(){
     $('#list').innerHTML = L.length ? L.map(card).join('') : '<div class="empty">No alarm with these filters.</div>';
   }
   document.querySelectorAll('#list .al').forEach(b=>b.onclick=()=>open_(b.dataset.k));
+  const F = (D.few_hits||[]).filter(a=>(!t||a.timeframe===t)&&(!m||a.metric===m)&&(!q||(a.seg+' '+a.val).toLowerCase().includes(q)));
+  fewList('#fewA', F, x=>`${esc(x.seg)} = ${esc(x.val)} <span>· ${esc(x.metric)}${esc(unitL(x.unit))}${x.stat==='share'?' (share)':''}</span>`,
+    x=>`${esc(x.timeframe)}${x.period?' · '+esc(x.period):''}`);
+}
+function fewList(sel, F, head, sub){
+  const el=$(sel); el.hidden=!F.length; if(!F.length) return;
+  el.querySelector('summary').textContent = `Too few hits (${F.length}): would alarm, but fewer than ${M.cfg.min_hits} hits`;
+  el.querySelector('div').innerHTML = F.map(x=>`<div class="al fh"><div class="t">${head(x)}</div><div class="m">${sub?'<span>'+sub(x)+'</span>':''}<span><b>${fV(x,x.value)}</b> vs ${fV(x,x.base)}</span><span>${fN(x.hits)} hits</span></div></div>`).join('');
 }
 function renderCo(){
   if(!M.combos) return;
@@ -2028,6 +2076,8 @@ function renderCo(){
       (a.metrics_up||[a.metric]).map(x=>`<span class="mchip">${esc(x)} ↑</span>`).join('') + (a.hidden_below&&a.hidden_below.length?`<span>covers ${a.hidden_below.length} broader</span>`:''))).join('')
     : '<div class="empty">No combination with these filters.</div>';
   document.querySelectorAll('#clist .al').forEach(b=>b.onclick=()=>open_(b.dataset.k));
+  const F = (D.few_hits_combos||[]).filter(a=>(!m||a.metric===m)&&(!q||a.val.toLowerCase().includes(q)));
+  fewList('#fewC', F, x=>`${esc(x.val)} <span>· ${esc(x.metric)}</span>`, null);
 }
 ['#fT','#fM','#fL','#fV','#fS'].forEach(s=>$(s).onchange=render); $('#fQ').oninput=render; render();
 if(M.combos){

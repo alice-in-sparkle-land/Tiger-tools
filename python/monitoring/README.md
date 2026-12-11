@@ -81,7 +81,7 @@ A multi-column segment's value is split back on " | ", so values containing " | 
 - **`min_mature`** (rate): a period or window is used only when at least this share of rows is in the base (e.g. observable for fpd30). Calendar keeps the matured periods; a rolling window that isn't mature is skipped with a printed note.
 - **Timeframes:** `calendar` scores the last `recent` complete periods (default 3) against up to `history` before them (daily 60, weekly 26, monthly 12). `rolling` days count back from `as_of` (day 1 = `as_of`): `recent_days: 7, base_days: [8, 35]` = the last 7 days against the 28 days before. `peers` uses the same recent window, against the rest of the segment column.
 - **`as_of`:** only data up to that day is read. The period containing it counts only if `as_of` is its last day.
-- **Alarm:** calendar z > `z` (2) with at least `min_base` (6) usable baseline periods; Fisher q ≤ `q` (0.05, Benjamini–Hochberg per metric × unit × timeframe) **and** odds ratio ≥ `or_min` (1.5) **and** at least `min_flag` (3) flagged; rank test q ≤ `q`. Every test needs the volume gate: `n ≥ min_n` (4) or amount > `min_amt` (off by default).
+- **Alarm:** calendar z > `z` (2) with at least `min_base` (6) usable baseline periods; Fisher q ≤ `q` (0.05, Benjamini–Hochberg per metric × unit × timeframe) **and** odds ratio ≥ `or_min` (1.5) **and** at least `min_flag` (3) flagged; rank test q ≤ `q`. Every test needs the volume gate: `n ≥ min_n` (4) or amount > `min_amt` (off by default). It also needs **at least `min_hits` (5) hits** in the scored period or window: flagged rows for a rate, rows for a count, rows with an amount for sum / mean. This applies to calendar z-scores too, so "2 vs 0" never fires. Tests that would fire with fewer hits are listed, greyed, under **"Too few hits"** in the report, not as alarms.
 
 **Concentration: Broad or Driven by few.** For each alarm and each entity column:
 1. Each entity's **excess** = its recent count (flagged, rows or amount) minus what was expected from its own base (scaled to the recent exposure). For peers, expected = the peer rate × its recent base. The segment's **rise** = the sum of all excesses (actual − expected). Entities that went down offset it, so one entity can hold **more than the whole rise**: without it, the segment would be below normal. The report says so rather than showing e.g. 134%.
@@ -120,7 +120,7 @@ The report gets a live **"Min impact ___ M"** box. It hides alarms and combinati
 
 **Settings** (`DEFAULTS`): `history`, `recent`, `z`, `q`, `or_min`, `min_n`, `min_amt`, `min_flag`, `min_base`, `conc_share`, `conc_max`, `conc_min_events` (2), `conc_list` (entities listed, and kept per period for picking, 10), `drill`, `drill_top` (6), `max_alarms` (300, strongest analysed for concentration and drill-down), `mask_entities` (hash the ids in the report), `min_impact`, `combo_min_rows`, `combo_explained`, `tz`.
 
-**Spark work:** one pass per timeframe for every segment and metric together (segments unpivoted), one daily pass for rank tests, then for the alarmed values only: one pass per entity column × timeframe, one "without" pass per timeframe, and one drill-down pass per timeframe. A failure in the first passes stops the run with one `FAILED at step i/n` line; with `stop_on_error=False`, a failed concentration or drill-down step is skipped and listed in the report.
+**Spark work:** the data is read once and cached (`data read and cached: N rows`), then reused by every pass, and released at the end. Then: one pass per timeframe for every segment and metric together (segments unpivoted), one daily pass for rank tests, then for the alarmed values only: one pass per entity column × timeframe, one "without" pass per timeframe, and one drill-down pass per timeframe. A failure in the first passes stops the run with one `FAILED at step i/n` line; with `stop_on_error=False`, a failed concentration or drill-down step is skipped and listed in the report.
 
 It stands alone like the others (standard Python, pandas, numpy, PySpark, `sachGiaoKhoa`), and still works when pasted into a notebook after `from pyspark.sql.functions import *`.
 
@@ -263,7 +263,7 @@ send_report(r, to=['team@company.com'], smtp_host='smtp.company.com', smtp_user=
 ## Tests
 
 ```bash
-python python/monitoring/tests/test_segment_monitor.py      # 70 checks; needs pyspark + java (planted cases on a local Spark)
+python python/monitoring/tests/test_segment_monitor.py      # 72 checks; needs pyspark + java (planted cases on a local Spark)
 python python/monitoring/tests/test_monitor.py              # 9 checks + both suites below again, through run_monitor
 python python/monitoring/tests/test_change_monitor.py       # 35 checks, fake Spark
 python python/monitoring/tests/test_risk_ratio_monitor.py   # 61 checks; Part B needs pyspark + java

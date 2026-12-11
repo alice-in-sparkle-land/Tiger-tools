@@ -299,6 +299,18 @@ if SparkSession is not None:
     ok('combinations: its panel data has every metric, the entities, and the hidden broader ones',
        {x['metric'] for x in pc1['all_metrics']} >= {'bad_rule', 'repeat', 'hot_model', 'susp'} and pc1['conc']['client_id']['top'] is not None
        and 'province = Tay Ninh · model = iphone17_orange' in pc1['hidden_below'])
+    # minimum hits + cache
+    ok('min hits: every alarm has at least 5 hits; the data is read and cached once',
+       (al['hits'] >= 5).all() and 'data read and cached' in LOG, al.loc[al['hits'] < 5, ['akey', 'hits']].head().to_dict('records'))
+    cq = dict(CONFIG, out_path=os.path.join(TMP, 'hits.html'), metrics=[CONFIG['metrics'][0]], combos=None, entities=[],
+              timeframes=[CONFIG['timeframes'][1]], settings={'min_hits': 200})
+    rq = sm.run_segment_monitor(cq, spark=spark, log=lambda *a: None)
+    Hq = open(cq['out_path'], encoding='utf-8').read()
+    Pq = json.loads(re.search(r'const D = (\{.*?\});\nconst M', Hq, re.S).group(1))
+    sq = [x for x in Pq['few_hits'] if x['seg'] == 'region' and x['val'] == 'south' and x['unit'] == 'rows']
+    ok('min hits: at 200, south (about 120 flagged) is not an alarm but listed under "too few hits"',
+       rq['ok'] and not ((rq['alarms']['value_of_segment'] == 'south') & (rq['alarms']['unit'] == 'rows')).any()
+       and len(sq) == 1 and 50 < sq[0]['hits'] < 200, sq)
     # alarm_keys: SQL that finds the rows again
     K = r['alarm_keys']
     kw = K[(K['kind'] == 'alarm') & (K['segment'] == 'channel+region') & (K['value_of_segment'] == 'web | central')

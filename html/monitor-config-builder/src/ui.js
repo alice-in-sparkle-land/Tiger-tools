@@ -81,6 +81,7 @@ const SETS=[
     {k:'q',t:'float',l:'q threshold (Fisher, rank test)',h:'Rolling / peers / combinations alarm when the Benjamini-Hochberg q ≤ this …'},
     {k:'or_min',t:'float',l:'… and odds ratio at least',h:'Fisher only: how much higher the odds must be.'},
     {k:'min_flag',t:'int',l:'Min flagged (Fisher)',h:'Recent flagged count needed.'},
+    {k:'min_hits',t:'int',l:'Min hits (every test)',h:'Hits in the scored period or window: flagged rows (rate), rows (count), rows with an amount (sum / mean). Fewer: listed as "too few hits", not alarms.'},
     {k:'min_n',t:'int',l:'Min volume',h:'Recent rows (or units) needed …'},
     {k:'recent',t:'int',l:'Recent periods scored (calendar)',h:'Default for calendar timeframes.'},
     {k:'history',t:'gmap',l:'History periods (calendar)',h:'Default baseline length per granularity.'}]},
