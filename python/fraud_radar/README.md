@@ -9,9 +9,9 @@
 - **Works after `from pyspark.sql.functions import *`:** `max` / `min` go through `builtins` copies (`_max`, `_min`).
 - **Status:** not yet run on Spark. Test on an approved internal sample first.
 
-## Known issue, not fixed yet
+## Robust score: how the statistics are computed
 
-Seen in a local Spark run on 14 Dec 2026 (synthetic rows, 1 GB driver): `robust()` failed with `java.lang.OutOfMemoryError: Java heap space` at `crossJoin`. Each of the four score fields cross-joins `q` with statistics built from `q` itself, so the query plan grows about 4× per field. Spark ran out of memory while *planning* the query, before it read any data. It may also be slow or fail on the server. One possible fix: compute the four sets of statistics from the same input `q` before the loop and join them once. With a larger driver the local run was killed for lack of memory, so the synthetic checks were not confirmed. The user then asked to stop testing and upload.
+`robust()` collects each field's count, median and scale (MAD × 1.4826, or IQR / 1.349 when MAD is 0) as small Python values with `.first()`, and adds them to `q` with `F.lit`. `q` is persisted first, because it's read once per field. The earlier version cross-joined `q` with statistics built from `q` itself. That made the query plan grow about 4× per field, and a local Spark run on 14 Dec 2026 failed with `java.lang.OutOfMemoryError: Java heap space` while planning, before it read any data. The fix was made on 14 Dec 2026 and **has not been run on Spark** (the user asked not to test). Only a syntax check and the star-import scan were done.
 
 ## History
 
@@ -28,3 +28,9 @@ Seen in a local Spark run on 14 Dec 2026 (synthetic rows, 1 GB driver): `robust(
 - **User's words, during testing:** "Don't test. Just upload it".
 
 **What was done:** the uploaded file was Markdown with code blocks, not notebook JSON. It was converted to a real notebook with 14 cells, keeping every text and code block as written. The only code change is `_max, _min = builtins.max, builtins.min` at the top of the configuration cell and `_max(LOOKBACKS)` / `_min(LOOKBACKS)` in place of the bare calls. V2 is still in git history (commit `9fd2580`).
+
+**14 Dec 2026: `robust()` memory fix.**
+
+- **Question:** "Want me to fix the `robust()` memory problem in the notebook and push it?"
+- **Answer:** "Ok".
+- **What was done:** only `robust()` changed (see "Robust score" above). The scores and the output columns (`<field>_cnt`, `_median`, `_scale`, `_score`, `score_components`, `robust_score`) are the same as before.
