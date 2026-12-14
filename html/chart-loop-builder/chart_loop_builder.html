@@ -1,0 +1,842 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#FBF8F2">
+<title>Chart Loop Builder</title>
+<style>:root{--accent:#B0532A;--accent2:#C99230;--paper:#FBF8F2;--card:#FFFFFF;--ink:#1E2733;--muted:#6B7280;--line:#E7E1D6;--soft:#F3EEE5;--hc:#E53C41;--ok:#3B7A4D;
+--serif:"Noto Serif",Georgia,serif;--sans:system-ui,Roboto,sans-serif;--mono:ui-monospace,"Roboto Mono",monospace}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;background:var(--paper);color:var(--ink);font:15px/1.45 var(--sans)}
+body{padding-bottom:88px;overflow-x:hidden}
+button,input,select,textarea{font:inherit;color:inherit}
+.hdr{position:relative;height:200px;overflow:hidden}
+.hdr img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.hdr .t{position:absolute;left:18px;right:18px;bottom:38px;display:flex;align-items:center;gap:12px}
+.stamp{width:42px;height:42px;border-radius:9px;background:#C8452C;color:#fff;font:700 22px/42px var(--serif);text-align:center;flex:none;box-shadow:0 2px 6px rgba(0,0,0,.18)}
+.hdr h1{margin:0;font:700 22px/1.15 var(--serif)}
+.hdr .sub{font-size:13px;opacity:.85;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.hdr.dark .t{color:#fff;text-shadow:0 1px 4px rgba(0,0,0,.45)}
+main{padding:0 14px;margin-top:-24px;position:relative}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:12px}
+.card h2{margin:0 0 10px;font:700 16px/1.3 var(--serif);display:flex;align-items:center;gap:8px}
+.card h2 .n{width:22px;height:22px;border-radius:50%;background:var(--accent);color:#fff;font:600 12px/22px var(--sans);text-align:center;flex:none}
+.hint{font-size:12.5px;color:var(--muted);margin:2px 0 8px}
+label.f{display:block;font-size:12px;color:var(--muted);margin:8px 0 3px}
+input[type=text],input[type=number],input:not([type]),select,textarea{width:100%;background:var(--paper);border:1px solid var(--line);border-radius:10px;padding:9px 10px;min-height:42px}
+textarea{min-height:76px;resize:vertical;font:13px/1.4 var(--mono)}
+input:focus,select:focus,textarea:focus{outline:2px solid var(--accent);outline-offset:-1px}
+.row{display:flex;gap:8px;align-items:flex-end}.row>*{flex:1;min-width:0}
+.row .nar{flex:0 0 74px}
+.btn{border:1px solid var(--line);background:var(--soft);border-radius:10px;padding:9px 12px;min-height:42px;cursor:pointer}
+.btn.p{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}
+.btn.big{width:100%;font-size:16px;padding:14px;margin-top:4px}
+.btn.d{color:#B42318}.btn.d.arm{background:#B42318;color:#fff;border-color:#B42318}
+.btn.s{min-height:34px;padding:5px 10px;font-size:13px}
+.btn.i{min-width:38px;min-height:38px;padding:4px 8px}
+.bar{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.chip{display:inline-flex;align-items:center;gap:5px;background:var(--soft);border:1px solid var(--line);border-radius:999px;padding:5px 10px;font-size:13px;cursor:pointer;user-select:none}
+.chip.on{background:var(--accent);color:#fff;border-color:var(--accent)}
+.blk{border:1px solid var(--line);border-radius:12px;padding:10px 10px 8px;margin-bottom:8px;background:var(--paper)}
+.blk .top{display:flex;gap:8px;align-items:center}
+.blk .ty{font:600 11px/1 var(--sans);letter-spacing:.06em;text-transform:uppercase;color:#fff;background:var(--accent);border-radius:6px;padding:5px 7px;flex:none}
+.blk .ty.chart{background:var(--accent2)}.blk .ty.table{background:#59606B}
+.blk .nm{font-weight:600;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.blk .sm{font-size:12.5px;color:var(--muted);margin:5px 0 6px;word-break:break-word}
+.empty{text-align:center;color:var(--muted);padding:16px 8px;font-size:14px}
+.wire{display:flex;flex-direction:column;gap:5px;margin-top:6px}
+.wire .wr{display:flex;gap:5px}
+.wire .wb{flex:1;border-radius:6px;background:var(--soft);border:1px dashed var(--line);font-size:11px;color:var(--muted);padding:6px;text-align:center;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.wire .wb.kpi{background:#5959591a}.wire .wb.chart{background:#E53C411a}.wire .wb.table{background:#7F7F7F1a}
+.sub-card{border:1px solid var(--line);border-radius:12px;padding:10px;margin:8px 0;background:var(--card)}
+.sub-card .hd{display:flex;align-items:center;gap:6px;font-weight:600;font-size:14px}
+.sub-card .hd span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.meas{border-left:3px solid var(--accent2);padding:2px 0 2px 10px;margin-top:6px}
+.flt{display:flex;gap:6px;margin-top:6px;align-items:center}.flt>*{min-width:0}
+.flt .c{flex:1.3}.flt .o{flex:0 0 86px}.flt .v{flex:1}
+.check{display:flex;align-items:center;gap:8px;margin:10px 0 2px;font-size:14px}
+.check input{width:20px;height:20px;accent-color:var(--accent)}
+.tabs{position:fixed;left:0;right:0;bottom:0;display:flex;background:var(--card);border-top:1px solid var(--line);padding:6px 6px calc(6px + env(safe-area-inset-bottom));z-index:20}
+.tabs button{flex:1;border:0;background:none;padding:8px 4px;border-radius:10px;font-size:13px;color:var(--muted);display:flex;flex-direction:column;align-items:center;gap:2px}
+.tabs button b{font-size:19px;line-height:1}
+.tabs button.on{color:var(--accent);background:var(--soft);font-weight:600}
+.sheet-bg{position:fixed;inset:0;background:rgba(20,22,28,.4);z-index:30;display:none}
+.sheet{position:fixed;left:0;right:0;bottom:0;max-height:94vh;background:var(--paper);border-radius:18px 18px 0 0;z-index:31;display:none;flex-direction:column}
+.sheet.on,.sheet-bg.on{display:flex}
+.sheet .sh{display:flex;align-items:center;gap:8px;padding:12px 14px;border-bottom:1px solid var(--line)}
+.sheet .sh h3{margin:0;flex:1;font:700 17px/1.2 var(--serif)}
+.sheet .sb{overflow:auto;padding:4px 14px 16px;-webkit-overflow-scrolling:touch}
+.sheet .sf{display:flex;gap:8px;padding:10px 14px calc(10px + env(safe-area-inset-bottom));border-top:1px solid var(--line);background:var(--card)}
+.sheet .sf .btn{flex:1}
+pre.code{background:#1E2430;color:#E6E9EF;border-radius:12px;padding:12px;overflow:auto;font:12px/1.5 var(--mono);max-height:56vh;white-space:pre;margin:8px 0}
+.warn{background:#FFF6E0;border:1px solid #F1D79A;border-radius:10px;padding:8px 10px;font-size:13px;margin:6px 0}
+.warn.e{background:#FDECEC;border-color:#F3B4B4}
+.ok{background:#E8F3EA;border:1px solid #B9D9C0;border-radius:10px;padding:8px 10px;font-size:13px;margin:6px 0}
+.banner{background:#FDECEC;border:1px solid #F3B4B4;border-radius:12px;padding:10px;margin:0 0 12px;font-size:13.5px}
+.toast{position:fixed;left:50%;bottom:96px;transform:translateX(-50%);background:#1E2733;color:#fff;padding:9px 16px;border-radius:999px;font-size:14px;z-index:50;opacity:0;transition:opacity .2s;pointer-events:none;max-width:90vw;text-align:center}
+.toast.on{opacity:1}
+.tip{font-size:12.5px;background:var(--soft);border-radius:10px;padding:8px 10px;margin:8px 0;color:#4B5563}
+.tip b{color:var(--ink)}
+.swatch{width:42px;height:42px;border-radius:10px;border:1px solid var(--line);flex:0 0 42px!important;padding:0}
+.lite *{transition:none!important;animation:none!important}
+.hide{display:none!important}
+.mono{font-family:var(--mono);font-size:12.5px}
+.colgrid{display:flex;flex-wrap:wrap;gap:6px;max-height:200px;overflow:auto;padding:2px}
+small.k{color:var(--muted)}
+.seg{display:flex;border:1px solid var(--line);border-radius:10px;overflow:hidden;margin-top:6px}
+.seg button{flex:1;border:0;background:var(--paper);padding:9px 6px;min-height:42px;font-size:14px;cursor:pointer}
+.seg button.on{background:var(--accent);color:#fff;font-weight:600}
+.loopcol{display:flex;gap:6px;align-items:center;margin-top:6px}
+.loopcol .nm{flex:0 0 38%;font-weight:600;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.loopcol input{flex:1;min-width:0}
+.prev{background:var(--card);border:1px dashed var(--line);border-radius:12px;padding:10px 12px;margin-top:10px}
+.prev .pt{font:700 16px/1.25 var(--sans)}.prev .ps{color:var(--muted);font-size:13px;margin-top:2px}
+.prev .pc{font:600 14px/1.25 var(--sans);margin-top:10px}.prev .pcs{color:var(--muted);font-size:12.5px}
+.prev .unk{background:#FFF0C2;border-radius:4px;padding:0 3px}
+.wc{display:flex;flex-wrap:wrap;gap:5px;margin:6px 0 2px}
+.wc .chip{font:12px/1 var(--mono);padding:6px 8px}
+.blk.off{opacity:.55}
+.grid-prev{display:grid;gap:5px;margin-top:8px}
+.grid-prev div{background:var(--soft);border:1px dashed var(--line);border-radius:6px;font-size:11px;color:var(--muted);padding:8px 4px;text-align:center;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.grid-prev .sh{grid-column:1/-1;background:transparent;border:0;text-align:left;font-weight:600;color:var(--ink);padding:2px 0}
+</style>
+</head>
+<body>
+<header class="hdr" id="hdr"><img id="scene" alt=""><div class="t"><div class="stamp">輪</div><div style="min-width:0"><h1>Chart Loop Builder</h1><div class="sub" id="hdrSub">loop columns · chart set → Python</div></div></div></header>
+<main id="main"></main>
+<nav class="tabs" id="tabs">
+  <button data-tab="build" class="on"><b>▦</b>Build</button>
+  <button data-tab="python"><b>🐍</b>Python</button>
+  <button data-tab="settings"><b>⚙</b>Settings</button>
+</nav>
+<div class="sheet-bg" id="sheetBg"></div>
+<section class="sheet" id="sheet"><div class="sh"><h3 id="shTitle"></h3><button class="btn i" data-act="sheet-close" aria-label="Close">✕</button></div><div class="sb" id="shBody"></div><div class="sf" id="shFoot"></div></section>
+<div class="toast" id="toast"></div>
+<input type="file" id="fileIn" accept=".json,application/json" class="hide">
+<script>
+const PYLIB = "# ---------------------------------------------------------------------------\n# Chart engine (matplotlib) - Storytelling-with-Data style\n# Grey by default, one highlight colour, action titles, direct labels.\n# ---------------------------------------------------------------------------\nimport math\nimport numpy as np\nimport pandas as pd\nimport matplotlib.pyplot as plt\nfrom matplotlib.patches import Rectangle\n\n_DEFAULT_STYLE = {\n    \"highlight\": \"#E53C41\",   # Home Credit red\n    \"dark\": \"#262626\",        # titles, KPI values\n    \"text\": \"#595959\",        # body text\n    \"grey\": \"#7F7F7F\",        # axis labels, notes\n    \"light\": \"#BFBFBF\",       # non-focus data\n    \"lighter\": \"#D9D9D9\",     # second non-focus series\n    \"rule\": \"#E6E6E6\",        # thin lines, borders\n    \"kpi_header\": \"#595959\",  # KPI header bar\n    \"bg\": \"#FFFFFF\",\n    \"soft\": \"#FBE3E3\",        # light highlight fill (table)\n    \"font\": \"DejaVu Sans\",\n}\n_HEIGHTS = {\"S\": 2.6, \"M\": 3.3, \"L\": 4.3}\n\n\n# ---------------- data helpers ----------------\ndef _coerce(val, series):\n    \"\"\"Match a filter value to the column dtype.\"\"\"\n    if pd.api.types.is_numeric_dtype(series):\n        try:\n            f = float(val)\n            return int(f) if f.is_integer() else f\n        except (TypeError, ValueError):\n            return val\n    if pd.api.types.is_bool_dtype(series):\n        return str(val).strip().lower() in (\"1\", \"true\", \"yes\", \"y\")\n    return val\n\n\ndef _apply_filters(df, filters):\n    m = pd.Series(True, index=df.index)\n    for f in filters or []:\n        col, op, raw = f.get(\"col\"), f.get(\"op\", \"==\"), f.get(\"val\", \"\")\n        if not col:\n            continue\n        if col not in df.columns:\n            raise KeyError(f\"Filter column '{col}' not found in the DataFrame\")\n        s = df[col]\n        if op in (\"in\", \"not in\"):\n            vals = [_coerce(v.strip(), s) for v in str(raw).split(\",\") if v.strip() != \"\"]\n            cond = s.isin(vals) | s.astype(str).isin([str(v) for v in vals])\n            m &= cond if op == \"in\" else ~cond\n        elif op == \"contains\":\n            m &= s.astype(str).str.contains(str(raw), case=False, na=False, regex=False)\n        elif op == \"is blank\":\n            m &= s.isna() | (s.astype(str).str.strip() == \"\")\n        elif op == \"not blank\":\n            m &= ~(s.isna() | (s.astype(str).str.strip() == \"\"))\n        else:\n            v = _coerce(raw, s)\n            if op in (\"==\", \"!=\") and not pd.api.types.is_numeric_dtype(s):\n                eq = s.astype(str).str.strip() == str(v).strip()\n                m &= eq if op == \"==\" else ~eq\n                continue\n            sn = pd.to_numeric(s, errors=\"coerce\") if not pd.api.types.is_numeric_dtype(s) else s\n            try:\n                v = float(v)\n            except (TypeError, ValueError):\n                raise ValueError(f\"Filter {col} {op} '{raw}' needs a number\")\n            m &= {\"==\": sn == v, \"!=\": sn != v, \">\": sn > v, \">=\": sn >= v,\n                  \"<\": sn < v, \"<=\": sn <= v}[op].fillna(False)\n    return df[m]\n\n\ndef _num(s):\n    return s if pd.api.types.is_numeric_dtype(s) else pd.to_numeric(s, errors=\"coerce\")\n\n\ndef _agg(d, func, col):\n    if func == \"count\":\n        return float(len(d) if not col else d[col].notna().sum())\n    if not col:\n        raise ValueError(f\"'{func}' needs a column\")\n    if col not in d.columns:\n        raise KeyError(f\"Column '{col}' not found in the DataFrame\")\n    if func == \"nunique\":\n        return float(d[col].nunique())\n    s = _num(d[col])\n    if not len(s.dropna()) and d[col].notna().any():\n        raise ValueError(f\"Column '{col}' is not numeric, so it can't be used with '{func}'\")\n    return float(getattr(s, func)()) if len(s.dropna()) else float(\"nan\")\n\n\ndef measure(df, m):\n    \"\"\"Single number for a measure spec.\"\"\"\n    if m.get(\"func\") == \"ratio\":\n        n, d = measure(df, m.get(\"num\", {})), measure(df, m.get(\"den\", {}))\n        return n / d if d else float(\"nan\")\n    return _agg(_apply_filters(df, m.get(\"filters\")), m.get(\"func\", \"sum\"), m.get(\"col\"))\n\n\ndef measure_by(df, m, by):\n    \"\"\"Series indexed by the group key(s) for a measure spec.\"\"\"\n    if m.get(\"func\") == \"ratio\":\n        n, d = measure_by(df, m.get(\"num\", {}), by), measure_by(df, m.get(\"den\", {}), by)\n        n, d = n.align(d, fill_value=0)\n        return n / d.replace(0, np.nan)\n    d = _apply_filters(df, m.get(\"filters\"))\n    func, col = m.get(\"func\", \"sum\"), m.get(\"col\")\n    g = d.groupby(by, dropna=False, sort=False)\n    if func == \"count\":\n        return (g.size() if not col else g[col].count()).astype(float)\n    if col not in d.columns:\n        raise KeyError(f\"Column '{col}' not found in the DataFrame\")\n    if func == \"nunique\":\n        return g[col].nunique().astype(float)\n    v = _num(d[col])\n    if not v.notna().any() and d[col].notna().any():\n        raise ValueError(f\"Column '{col}' is not numeric, so it can't be used with '{func}'\")\n    return d.assign(_v=v).groupby(by, dropna=False, sort=False)[\"_v\"].agg(func).astype(float)\n\n\n# ---------------- formatting ----------------\ndef fmt_value(v, fmt=\"number\", dec=None, prefix=\"\", suffix=\"\"):\n    if v is None or (isinstance(v, float) and math.isnan(v)):\n        return \"\u2013\"\n    if fmt == \"text\":\n        return f\"{prefix}{v}{suffix}\"\n    try:\n        v = float(v)\n    except (TypeError, ValueError):\n        return f\"{prefix}{v}{suffix}\"\n    if fmt == \"pct\":\n        d = 1 if dec is None else dec\n        return f\"{prefix}{v * 100:,.{d}f}%{suffix}\"\n    if fmt == \"compact\":\n        a = abs(v)\n        for div, s in ((1e12, \"T\"), (1e9, \"B\"), (1e6, \"M\"), (1e3, \"K\")):\n            if a >= div:\n                d = (0 if a / div >= 100 else 1) if dec is None else dec\n                return f\"{prefix}{v / div:,.{d}f}{s}{suffix}\"\n        d = 0 if dec is None else dec\n        return f\"{prefix}{v:,.{d}f}{suffix}\"\n    d = (0 if float(v).is_integer() else 2) if dec is None else dec\n    return f\"{prefix}{v:,.{d}f}{suffix}\"\n\n\ndef _tick_formatter(fmt):\n    from matplotlib.ticker import FuncFormatter\n    if fmt == \"pct\":\n        return FuncFormatter(lambda v, _: f\"{v * 100:.0f}%\" if abs(v * 100 - round(v * 100)) < 1e-9 else f\"{v * 100:.1f}%\")\n    if fmt == \"compact\":\n        return FuncFormatter(lambda v, _: fmt_value(v, \"compact\"))\n    def f(v, _):\n        if abs(v) >= 1e5:\n            return fmt_value(v, \"compact\")\n        if float(v).is_integer():\n            return f\"{v:,.0f}\"\n        return f\"{v:,.1f}\" if abs(v) >= 1 else f\"{v:,.2f}\"\n    return FuncFormatter(f)\n\n\ndef _xlabel(v):\n    if isinstance(v, pd.Timestamp):\n        return v.strftime(\"%Y-%m-%d\")\n    if isinstance(v, float) and v.is_integer():\n        return str(int(v))\n    return \"(blank)\" if pd.isna(v) else str(v)\n\n\n# ---------------- layout helpers ----------------\nclass _Canvas:\n    def __init__(self, width, height, style):\n        self.W, self.H, self.S = width, height, style\n        self.fig = plt.figure(figsize=(width, height), facecolor=style[\"bg\"])\n\n    def ax(self, x, top, w, h, **kw):\n        \"\"\"Axes from inch coords (x from left, top from top).\"\"\"\n        return self.fig.add_axes([x / self.W, 1 - (top + h) / self.H, w / self.W, h / self.H], **kw)\n\n    def text(self, x, top, s, **kw):\n        kw.setdefault(\"va\", \"top\")\n        return self.fig.text(x / self.W, 1 - top / self.H, s, **kw)\n\n\ndef _block_height(b, width):\n    t = b.get(\"type\")\n    if t == \"kpi\":\n        n = len(b.get(\"cards\", [])) or 1\n        rows = math.ceil(n / max(1, int(b.get(\"per_row\", 3) or 3)))\n        return (0.45 if b.get(\"title\") else 0) + rows * 1.15 - 0.15\n    if t == \"chart\":\n        return _HEIGHTS.get(b.get(\"height\", \"M\"), 3.3) + (0.3 if b.get(\"subtitle\") else 0.05)\n    if t == \"table\":\n        n = int(b.get(\"_rows\", 10))\n        return 0.55 + 0.32 * (n + 1) + 0.4\n    return 1.0\n\n\ndef _rows(blocks):\n    \"\"\"Group consecutive half-width blocks into rows of two.\"\"\"\n    rows, pending = [], None\n    for b in blocks:\n        if b.get(\"type\") == \"chart\" and b.get(\"width\") == \"half\":\n            if pending is None:\n                pending = b\n            else:\n                rows.append([pending, b]); pending = None\n        else:\n            if pending is not None:\n                rows.append([pending]); pending = None\n            rows.append([b])\n    if pending is not None:\n        rows.append([pending])\n    return rows\n\n\n# ---------------- KPI block ----------------\ndef _draw_kpi(cv, b, df, x0, top, w):\n    S = cv.S\n    cards = b.get(\"cards\", [])\n    per = max(1, int(b.get(\"per_row\", 3) or 3))\n    y = top\n    if b.get(\"title\"):\n        cv.text(x0, y, b[\"title\"], fontsize=13, weight=\"bold\", color=S[\"dark\"])\n        y += 0.45\n    gap = 0.22\n    cw = (w - gap * (per - 1)) / per\n    for i, c in enumerate(cards):\n        r, k = divmod(i, per)\n        cx, cy = x0 + k * (cw + gap), y + r * 1.15\n        ax = cv.ax(cx, cy, cw, 1.0)\n        ax.set_axis_off(); ax.set_xlim(0, 1); ax.set_ylim(0, 1)\n        hl = bool(c.get(\"highlight\"))\n        head = S[\"highlight\"] if hl else S[\"kpi_header\"]\n        ax.add_patch(Rectangle((0, 0), 1, 1, fc=S[\"bg\"], ec=S[\"light\"], lw=1, transform=ax.transAxes, clip_on=False))\n        ax.add_patch(Rectangle((0, .66), 1, .34, fc=head, ec=\"none\", transform=ax.transAxes))\n        ax.text(.5, .83, c.get(\"label\", \"\"), ha=\"center\", va=\"center\", color=\"white\", fontsize=11, weight=\"bold\")\n        try:\n            v = measure(df, c.get(\"measure\", {}))\n            txt = fmt_value(v, c.get(\"fmt\", \"number\"), c.get(\"dec\"), c.get(\"prefix\", \"\"), c.get(\"suffix\", \"\"))\n        except Exception as e:  # keep the dashboard rendering\n            txt = \"error\"; print(f\"[KPI '{c.get('label')}'] {e}\")\n        has_note = bool(c.get(\"note\"))\n        ax.text(.5, .40 if has_note else .33, txt, ha=\"center\", va=\"center\",\n                color=S[\"highlight\"] if hl else S[\"dark\"], fontsize=21, weight=\"bold\")\n        if has_note:\n            ax.text(.5, .12, c[\"note\"], ha=\"center\", va=\"center\", color=S[\"grey\"], fontsize=9)\n\n\n# ---------------- chart block ----------------\ndef _series_data(df, b):\n    \"\"\"Return x labels (list) and list of dicts {label, values(np.array), focus, axis, fmt}.\"\"\"\n    x = b.get(\"x\")\n    if not x or x not in df.columns:\n        raise KeyError(f\"X column '{x}' not found in the DataFrame\")\n    series = b.get(\"series\") or []\n    if not series:\n        raise ValueError(\"Add at least one measure\")\n    out = []\n    split = b.get(\"split\")\n    if split:\n        if split not in df.columns:\n            raise KeyError(f\"Split column '{split}' not found in the DataFrame\")\n        s0 = series[0]\n        tab = measure_by(df, s0.get(\"measure\", {}), [x, split]).unstack(split)\n        keys = list(tab.index)\n        focus = {str(v).strip() for v in (b.get(\"focus_values\") or [])}\n        for c in tab.columns:\n            out.append({\"label\": _xlabel(c), \"values\": tab[c], \"focus\": _xlabel(c) in focus,\n                        \"axis\": \"left\", \"fmt\": s0.get(\"fmt\", \"number\")})\n        for s in series[1:]:  # extra measures (e.g., a ratio line on the right axis)\n            out.append({\"label\": s.get(\"label\", \"\"), \"values\": measure_by(df, s.get(\"measure\", {}), x),\n                        \"focus\": bool(s.get(\"focus\")), \"axis\": s.get(\"axis\", \"left\"), \"fmt\": s.get(\"fmt\", \"number\")})\n    else:\n        keys = None\n        for s in series:\n            v = measure_by(df, s.get(\"measure\", {}), x)\n            out.append({\"label\": s.get(\"label\", \"\"), \"values\": v, \"focus\": bool(s.get(\"focus\")),\n                        \"axis\": s.get(\"axis\", \"left\"), \"fmt\": s.get(\"fmt\", \"number\")})\n    bench = b.get(\"_bench\")\n    if bench is not None:\n        out.append({\"label\": bench[\"label\"], \"values\": bench[\"values\"], \"focus\": False,\n                    \"axis\": bench.get(\"axis\", \"left\"), \"fmt\": bench.get(\"fmt\", \"number\"), \"bench\": True})\n    # union of keys\n    idx = pd.Index([])\n    for o in out:\n        idx = idx.union(pd.Index(o[\"values\"].index), sort=False)\n    keys = list(idx)\n    sort = b.get(\"x_sort\", \"asc\")\n    if sort in (\"asc\", \"desc\"):\n        try:\n            keys = sorted(keys, key=lambda k: (pd.isna(k), k), reverse=(sort == \"desc\"))\n        except TypeError:\n            keys = sorted(keys, key=lambda k: str(k), reverse=(sort == \"desc\"))\n    elif sort == \"value\":\n        first = [o for o in out if not o.get(\"bench\")][0][\"values\"].reindex(keys).fillna(0)\n        keys = list(first.sort_values(ascending=False).index)\n    top_n = int(b.get(\"top_n\") or 0)\n    if top_n > 0:\n        keys = keys[:top_n] if sort in (\"value\", \"desc\") or b.get(\"kind\") == \"hbar\" else keys[-top_n:]\n    for o in out:\n        o[\"values\"] = o[\"values\"].reindex(keys).to_numpy(dtype=float)\n    return [_xlabel(k) for k in keys], out\n\n\ndef _colors(out, S):\n    \"\"\"Focus series -> highlight, others -> greys.\"\"\"\n    greys = [S[\"light\"], S[\"lighter\"], \"#A6A6A6\", \"#E8E8E8\", \"#8C8C8C\"]\n    gi = 0\n    for o in out:\n        if o[\"focus\"]:\n            o[\"color\"] = S[\"highlight\"]\n        else:\n            o[\"color\"] = greys[gi % len(greys)]; gi += 1\n\n\ndef _bar_highlight_mask(vals, b, labels):\n    h = b.get(\"bar_highlight\") or {}\n    mode = h.get(\"mode\", \"none\")\n    mask = np.zeros(len(vals), bool)\n    if not len(vals):\n        return mask\n    finite = np.where(np.isfinite(vals), vals, np.nan)\n    if mode == \"last\":\n        mask[-1] = True\n    elif mode == \"max\" and np.isfinite(finite).any():\n        mask[np.nanargmax(finite)] = True\n    elif mode == \"min\" and np.isfinite(finite).any():\n        mask[np.nanargmin(finite)] = True\n    elif mode == \"values\":\n        want = {str(v).strip() for v in h.get(\"values\", [])}\n        mask = np.array([l in want for l in labels])\n    elif mode in (\"above\", \"below\"):\n        t = float(h.get(\"threshold\", 0) or 0)\n        mask = (finite > t) if mode == \"above\" else (finite < t)\n        mask = np.nan_to_num(mask, nan=False).astype(bool)\n    return mask\n\n\ndef _style_axes(ax, S, grid=True):\n    for side in (\"top\", \"right\"):\n        ax.spines[side].set_visible(False)\n    ax.spines[\"left\"].set_visible(False)\n    ax.spines[\"bottom\"].set_color(S[\"light\"])\n    ax.tick_params(axis=\"both\", colors=S[\"grey\"], labelsize=9, length=0, pad=6)\n    if grid:\n        ax.grid(axis=\"y\", color=S[\"rule\"], lw=0.8)\n    ax.set_axisbelow(True)\n\n\ndef _thin_xticks(ax, labels, max_ticks):\n    n = len(labels)\n    if n:\n        avail = ax.get_position().width * ax.figure.get_figwidth()\n        longest_all = max(len(l) for l in labels)\n        max_ticks = max(2, min(max_ticks, int(avail / (longest_all * 0.075 + 0.25))))\n    step = max(1, math.ceil(n / max_ticks))\n    pos = list(range(0, n, step))\n    if pos and pos[-1] != n - 1:\n        if n - 1 - pos[-1] >= step * 0.8:\n            pos.append(n - 1)\n        elif len(pos) > 1:\n            pos[-1] = n - 1\n    ax.set_xticks(pos)\n    ax.set_xticklabels([labels[p] for p in pos])\n    longest = max((len(labels[p]) for p in pos), default=0)\n    if longest * len(pos) * 0.075 > ax.get_position().width * ax.figure.get_figwidth():\n        for t in ax.get_xticklabels():\n            t.set_rotation(35); t.set_ha(\"right\")\n\n\ndef _end_label(ax, x, y, text, color, S, ys_used):\n    # nudge labels apart in screen space, so labels on twin axes do not overlap\n    px = ax.transData.transform((x, y))\n    gap = 12.5 * ax.figure.dpi / 72\n    yy = px[1]\n    for _ in range(len(ys_used) + 1):\n        hit = [u for u in ys_used if abs(yy - u) < gap]\n        if not hit:\n            break\n        u = hit[0]\n        yy = u + gap if yy >= u else u - gap\n    ys_used.append(yy)\n    y = ax.transData.inverted().transform((px[0], yy))[1]\n    ax.annotate(text, (x, y), xytext=(8, 0), textcoords=\"offset points\", va=\"center\",\n                fontsize=9.5, color=color, weight=\"bold\", annotation_clip=False)\n\n\ndef _line_col(o, right_out, out, S):\n    if o[\"focus\"] or (len(right_out) == 1 and not any(x[\"focus\"] for x in out)):\n        return S[\"highlight\"]\n    return S[\"grey\"] if o[\"color\"] in (S[\"light\"], S[\"lighter\"]) else o[\"color\"]\n\n\ndef _draw_bench(ax, ax2, bench, kind, xs, b, S, ys_used, r_used, lab_mode):\n    \"\"\"Grey dashed benchmark (total / average per value) behind the red series.\"\"\"\n    vals = np.asarray(bench[\"values\"], dtype=float)\n    fin = np.where(np.isfinite(vals))[0]\n    if not len(fin):\n        return\n    col = S[\"grey\"]\n    if kind == \"hbar\":\n        ax.scatter(np.nan_to_num(vals), xs, marker=\"|\", s=260, linewidths=2.2, color=col, zorder=4)\n        lo, hi = ax.get_xlim()\n        ax.set_xlim(0, max(hi, np.nanmax(vals) * 1.15))\n        return\n    tgt = ax2 if (kind == \"combo\" and ax2 is not None and bench.get(\"axis\") == \"right\") else ax\n    used = r_used if tgt is ax2 else ys_used\n    tgt.plot(xs, vals, color=col, lw=1.7, ls=(0, (4, 2.5)), marker=\"o\" if len(xs) <= 31 else None, ms=2.8, zorder=2.5)\n    lo, hi = tgt.get_ylim()\n    vmin, vmax = float(np.nanmin(vals)), float(np.nanmax(vals))\n    if tgt is ax2:\n        allv = np.concatenate([vals[fin]] + [l.get_ydata()[np.isfinite(l.get_ydata())] for l in ax2.get_lines()])\n        a, z = float(np.min(allv)), float(np.max(allv))\n        pad = (z - a) * 0.25 or abs(z) * 0.1 or 1\n        ax2.set_ylim(a - pad * 2.2, z + pad)\n    else:\n        new_lo = lo if kind in (\"area\", \"column\", \"clustered\", \"combo\") else min(lo, vmin - (hi - lo) * 0.05)\n        tgt.set_ylim(new_lo, max(hi, vmax * 1.06 if vmax > 0 else hi))\n    if lab_mode != \"none\" and kind in (\"line\", \"area\", \"combo\"):\n        i = fin[-1]\n        _end_label(tgt, i, vals[i], f\"{bench['label']} {fmt_value(vals[i], bench.get('fmt', 'number'), b.get('dec'))}\",\n                   col, S, used)\n\n\ndef _draw_chart(cv, b, df, x0, top, w):\n    S = cv.S\n    names = [s.get(\"label\") for s in (b.get(\"series\") or []) if s.get(\"label\")]\n    title = b.get(\"title\") or (f\"{' vs '.join(names[:3]) or 'Value'} by {b.get('x') or '?'}\" + (f\" and {b['split']}\" if b.get(\"split\") else \"\"))\n    tfs = 13 if len(title) * 0.105 <= w else max(9.5, 13 * w / (len(title) * 0.105))\n    if len(title) * 0.105 * tfs / 13 > w:\n        title = title[:max(4, int(w / (0.105 * tfs / 13)) - 1)] + \"\u2026\"\n    cv.text(x0, top, title, fontsize=tfs, weight=\"bold\", color=S[\"dark\"])\n    sub = b.get(\"subtitle\", \"\")\n    if sub and len(sub) * 0.073 > w:\n        sub = sub[:max(4, int(w / 0.073) - 1)] + \"\u2026\"\n    try:\n        labels, out = _series_data(df, b)\n    except Exception as e:\n        cv.text(x0, top + 0.4, f\"Could not draw this chart: {e}\", fontsize=10, color=S[\"highlight\"])\n        print(f\"[Chart '{title}'] {e}\")\n        return\n    bench = next((o for o in out if o.get(\"bench\")), None)\n    out = [o for o in out if not o.get(\"bench\")]\n    if not labels or not any(np.isfinite(o[\"values\"]).any() for o in out):\n        cv.text(x0, top + 0.45, \"No rows match this chart.\", fontsize=10.5, color=S[\"grey\"])\n        return\n    _colors(out, S)\n    kind = b.get(\"kind\", \"line\")\n    if kind == \"column\" and len(out) > 1:\n        kind = \"clustered\"\n    if kind == \"hbar\":\n        out = out[:1]\n    lab_mode = b.get(\"labels\", \"last\")\n    left_out = [o for o in out if o[\"axis\"] != \"right\"]\n    right_out = [o for o in out if o[\"axis\"] == \"right\"]\n    if kind == \"combo\" and not right_out and len(out) > 1:\n        right_out, left_out = out[-1:], out[:-1]\n    if kind != \"combo\":\n        left_out, right_out = left_out + right_out, [] if kind != \"combo\" else right_out\n    direct = kind in (\"line\", \"area\") or (kind == \"combo\")\n    # legend line (coloured words) for bars; direct labels for lines\n    legend_items = [] if kind in (\"line\", \"area\", \"hbar\") else [o for o in out if len(out) > 1 or b.get(\"split\")]\n    if bench is not None and kind in (\"column\", \"clustered\", \"hbar\"):\n        if not legend_items:\n            legend_items = [o for o in out]\n        bench[\"color\"] = S[\"grey\"]\n        legend_items = legend_items + [dict(bench, legend_mark=\"\u2506 \" if kind == \"hbar\" else \"- - \")]\n    sub_y = top + 0.32\n    if sub:\n        cv.text(x0, sub_y, sub, fontsize=9.5, color=S[\"grey\"])\n    if legend_items:\n        xx = x0 + (0 if not sub else 0)\n        ly = sub_y + (0.24 if sub else 0)\n        rend = cv.fig.canvas.get_renderer()\n        for o in legend_items:\n            t = cv.text(xx, ly, o.get(\"legend_mark\", \"\u25a0 \") + o[\"label\"], fontsize=9.5, color=o[\"color\"] if o[\"color\"] != S[\"lighter\"] else S[\"grey\"], weight=\"bold\")\n            xx += t.get_window_extent(rend).width / cv.fig.dpi + 0.22\n    head = 0.44 + (0.26 if sub else 0) + (0.26 if legend_items else 0)\n    h = _HEIGHTS.get(b.get(\"height\", \"M\"), 3.3) + (0.3 if sub else 0.05) - head + 0.35\n    n = len(labels)\n    rot_pad = 0.35 if max((len(l) for l in labels), default=0) * min(n, 14) * 0.075 > w - 1.5 else 0\n    left_pad = 0.65\n    right_pad = 1.35 if direct and lab_mode in (\"last\", \"ends\") else 0.3\n    if bench is not None and kind in (\"line\", \"area\", \"combo\") and lab_mode != \"none\":\n        right_pad = max(right_pad, 0.3 + 0.075 * (len(bench[\"label\"]) + 7))\n        right_pad = min(right_pad, w * 0.42)\n    if right_out:\n        right_pad = max(right_pad, 1.25)\n    if (b.get(\"ref\") or {}).get(\"value\") not in (None, \"\"):\n        right_pad = max(right_pad, 0.2 + 0.075 * len(str((b.get(\"ref\") or {}).get(\"label\") or \"0000000\")))\n    if kind in (\"stacked\",) and lab_mode in (\"last\", \"ends\"):\n        right_pad = max(right_pad, 0.3 + 0.08 * max((len(o[\"label\"]) for o in out), default=4))\n    ax = cv.ax(x0 + left_pad, top + head, w - left_pad - right_pad, max(0.8, h - 0.35 - rot_pad))\n    _style_axes(ax, S)\n    xs = np.arange(n)\n    yfmt = b.get(\"y_fmt\") or (left_out[0][\"fmt\"] if left_out else \"number\")\n    ys_used = []\n    ax2, r_used = None, ys_used\n\n    if kind == \"hbar\":\n        o = left_out[0]\n        vals = o[\"values\"]\n        mask = _bar_highlight_mask(vals, b, labels)\n        if b.get(\"_focus_bars\") and (b.get(\"bar_highlight\") or {}).get(\"mode\", \"none\") == \"none\":\n            mask[:] = True\n        ax.barh(xs, np.nan_to_num(vals), color=[S[\"highlight\"] if m else S[\"light\"] for m in mask], height=0.65)\n        ax.set_yticks(xs); ax.set_yticklabels(labels); ax.invert_yaxis()\n        ax.grid(False); ax.spines[\"bottom\"].set_visible(False); ax.set_xticks([])\n        ax.spines[\"left\"].set_visible(True); ax.spines[\"left\"].set_color(S[\"light\"])\n        bv = np.asarray(bench[\"values\"], dtype=float) if bench is not None else np.full(len(vals), np.nan)\n        mx = np.nanmax(np.concatenate([vals, bv])) if np.isfinite(np.concatenate([vals, bv])).any() else 1\n        for i, v in enumerate(vals):\n            if np.isfinite(v):\n                ax.text(np.nanmax([v, bv[i]]) + mx * 0.015, i, fmt_value(v, o[\"fmt\"], b.get(\"dec\")), va=\"center\", fontsize=9,\n                        color=S[\"highlight\"] if mask[i] else S[\"grey\"], weight=\"bold\" if mask[i] else \"normal\")\n        ax.set_xlim(0, mx * 1.15)\n    elif kind in (\"column\", \"clustered\", \"stacked\", \"combo\"):\n        bars = left_out if kind != \"combo\" else left_out\n        if kind == \"column\" or len(bars) == 1:\n            o = bars[0]; vals = o[\"values\"]\n            mask = _bar_highlight_mask(vals, b, labels)\n            if (b.get(\"_focus_bars\") or (kind == \"combo\" and o[\"focus\"])) and (b.get(\"bar_highlight\") or {}).get(\"mode\", \"none\") == \"none\":\n                mask[:] = True\n            cols = [S[\"highlight\"] if m else S[\"light\"] for m in mask]\n            ax.bar(xs, np.nan_to_num(vals), color=cols, width=0.65)\n            if lab_mode in (\"all\", \"last\", \"ends\") and not (kind == \"combo\" and lab_mode != \"all\"):\n                for i, v in enumerate(vals):\n                    if np.isfinite(v) and (lab_mode == \"all\" or mask[i] or (lab_mode == \"last\" and i == n - 1)):\n                        ax.annotate(fmt_value(v, o[\"fmt\"], b.get(\"dec\")), (i, v), xytext=(0, 4), textcoords=\"offset points\",\n                                    ha=\"center\", va=\"bottom\", fontsize=9, color=S[\"highlight\"] if mask[i] else S[\"grey\"],\n                                    weight=\"bold\" if mask[i] else \"normal\")\n        elif kind in (\"clustered\", \"combo\"):\n            k = len(bars); bw = 0.8 / k\n            for j, o in enumerate(bars):\n                vals = o[\"values\"]\n                ax.bar(xs - 0.4 + bw * (j + .5), np.nan_to_num(vals), bw * 0.92, color=o[\"color\"])\n                if lab_mode == \"all\":\n                    for i, v in enumerate(vals):\n                        if np.isfinite(v):\n                            ax.annotate(fmt_value(v, o[\"fmt\"], b.get(\"dec\")), (xs[i] - 0.4 + bw * (j + .5), v), xytext=(0, 3),\n                                        textcoords=\"offset points\", ha=\"center\", fontsize=8, color=S[\"grey\"])\n        else:  # stacked\n            bottom = np.zeros(n)\n            for o in bars:\n                vals = np.nan_to_num(o[\"values\"])\n                ax.bar(xs, vals, 0.65, bottom=bottom, color=o[\"color\"], edgecolor=S[\"bg\"], linewidth=0.6)\n                if lab_mode == \"all\":\n                    for i, v in enumerate(vals):\n                        if v > 0:\n                            ax.text(i, bottom[i] + v / 2, fmt_value(v, o[\"fmt\"], b.get(\"dec\")), ha=\"center\", va=\"center\",\n                                    fontsize=8, color=\"white\" if o[\"focus\"] else S[\"text\"])\n                bottom = bottom + vals\n            if lab_mode in (\"last\", \"ends\") and n:\n                yv = 0\n                for o in bars:\n                    v = float(np.nan_to_num(o[\"values\"][-1]))\n                    _end_label(ax, n - 1 + 0.33, yv + v / 2, f\"{o['label']}\", o[\"color\"] if o[\"focus\"] else S[\"grey\"], S, ys_used)\n                    yv += v\n        ax.set_xlim(-0.6, n - 0.4)\n        _thin_xticks(ax, labels, 14)\n        _blo, _bhi = ax.get_ylim()\n        if not (_blo < 0 <= _bhi):\n            ax.set_ylim(0, _bhi * 1.08)\n        if kind == \"combo\" and right_out:\n            ax2 = ax.twinx()\n            _style_axes(ax2, S, grid=False)\n            for o in right_out:\n                vals = o[\"values\"]\n                _c = _line_col(o, right_out, out, S)\n                ax2.plot(xs, vals, color=_c, lw=2.4 if _c == S[\"highlight\"] else 1.8, marker=\"o\", ms=4.5 if _c == S[\"highlight\"] else 3.2)\n            lo = np.nanmin([np.nanmin(o[\"values\"]) for o in right_out if np.isfinite(o[\"values\"]).any()] or [0])\n            hi = np.nanmax([np.nanmax(o[\"values\"]) for o in right_out if np.isfinite(o[\"values\"]).any()] or [1])\n            pad = (hi - lo) * 0.25 or abs(hi) * 0.1 or 1\n            ax2.set_ylim(lo - pad * 2.2, hi + pad)\n            y2 = b.get(\"y2_fmt\") or right_out[0][\"fmt\"]\n            ax2.yaxis.set_major_formatter(_tick_formatter(y2))\n            ax2.set_yticks([]); ax2.spines[\"bottom\"].set_visible(False)\n            for o in right_out:\n                c = _line_col(o, right_out, out, S)\n                vals = o[\"values\"]\n                fin = np.where(np.isfinite(vals))[0]\n                if len(fin):\n                    i = fin[-1]\n                    _end_label(ax2, i, vals[i], f\"{o['label']} {fmt_value(vals[i], o['fmt'], b.get('dec'))}\", c, S, r_used)\n                pts = list(fin[:-1]) if lab_mode == \"all\" else (\n                    sorted({int(np.nanargmax(vals)), int(np.nanargmin(vals))} - {int(fin[-1])}) if len(fin) > 2 else [])\n                for i in pts:\n                    lowpt = lab_mode != \"all\" and i == int(np.nanargmin(vals))\n                    ax2.annotate(fmt_value(vals[i], o[\"fmt\"], b.get(\"dec\")), (i, vals[i]), xytext=(0, -13 if lowpt else 7),\n                                 textcoords=\"offset points\", ha=\"center\", fontsize=8.5, color=c, weight=\"bold\")\n    else:  # line / area\n        for o in sorted(left_out, key=lambda o: o[\"focus\"]):\n            vals = o[\"values\"]\n            lw = 2.6 if o[\"focus\"] else 1.8\n            if kind == \"area\":\n                ax.fill_between(xs, np.nan_to_num(vals), color=o[\"color\"], alpha=0.22 if o[\"focus\"] else 0.35, lw=0)\n            ax.plot(xs, vals, color=o[\"color\"], lw=lw, marker=\"o\" if n <= 31 else None, ms=4 if o[\"focus\"] else 3,\n                    zorder=3 if o[\"focus\"] else 2)\n        ax.set_xlim(-0.3, max(n - 0.7, 0.3))\n        _thin_xticks(ax, labels, 14)\n        if kind == \"area\":\n            ax.set_ylim(bottom=0)\n        for o in sorted(left_out, key=lambda o: -np.nan_to_num(o[\"values\"][-1]) if n else 0):\n            vals = o[\"values\"]; fin = np.where(np.isfinite(vals))[0]\n            if not len(fin):\n                continue\n            c = o[\"color\"] if o[\"focus\"] else S[\"grey\"]\n            if lab_mode in (\"last\", \"ends\"):\n                i = fin[-1]\n                _end_label(ax, i, vals[i], f\"{o['label']} {fmt_value(vals[i], o['fmt'], b.get('dec'))}\", c, S, ys_used)\n            if lab_mode == \"ends\" and len(fin) > 1:\n                i = fin[0]\n                ax.annotate(fmt_value(vals[i], o[\"fmt\"], b.get(\"dec\")), (i, vals[i]), xytext=(-6, 0), textcoords=\"offset points\",\n                            ha=\"right\", va=\"center\", fontsize=9, color=c)\n            if lab_mode == \"all\":\n                for i in fin:\n                    ax.annotate(fmt_value(vals[i], o[\"fmt\"], b.get(\"dec\")), (i, vals[i]), xytext=(0, 7), textcoords=\"offset points\",\n                                ha=\"center\", fontsize=8, color=c)\n            if lab_mode == \"minmax\" and o[\"focus\"]:\n                for i in {int(np.nanargmax(vals)), int(np.nanargmin(vals))}:\n                    ax.annotate(fmt_value(vals[i], o[\"fmt\"], b.get(\"dec\")), (i, vals[i]), xytext=(0, 8), textcoords=\"offset points\",\n                                ha=\"center\", fontsize=9, color=c, weight=\"bold\")\n    if bench is not None and kind != \"stacked\":\n        _draw_bench(ax, ax2, bench, kind, xs, b, S, ys_used, r_used, lab_mode)\n    if kind != \"hbar\":\n        ax.yaxis.set_major_formatter(_tick_formatter(yfmt))\n        ref = b.get(\"ref\") or {}\n        if ref.get(\"value\") not in (None, \"\"):\n            try:\n                rv = float(ref[\"value\"])\n                tgt = ax2 if (kind == \"combo\" and right_out and ref.get(\"axis\") == \"right\") else ax\n                tgt.axhline(rv, color=S[\"text\"], lw=1, ls=(0, (4, 3)), zorder=1)\n                tgt.annotate(ref.get(\"label\") or fmt_value(rv, yfmt), (1, rv), xycoords=(\"axes fraction\", \"data\"),\n                             xytext=(4, 0), textcoords=\"offset points\", fontsize=8.5, color=S[\"text\"], va=\"center\",\n                             annotation_clip=False)\n            except (TypeError, ValueError):\n                pass\n        if ref.get(\"value\") not in (None, \"\"):\n            try:\n                rv = float(ref[\"value\"])\n                tgt = ax2 if (kind == \"combo\" and right_out and ref.get(\"axis\") == \"right\") else ax\n                lo, hi = tgt.get_ylim()\n                if rv > hi:\n                    tgt.set_ylim(lo, rv * 1.08 if rv > 0 else rv + (hi - lo) * 0.08)\n                elif rv < lo:\n                    tgt.set_ylim(rv - (hi - lo) * 0.08, hi)\n            except (TypeError, ValueError):\n                pass\n\n\n# ---------------- table block ----------------\n_RULE_OPS = {\">\": np.greater, \">=\": np.greater_equal, \"<\": np.less, \"<=\": np.less_equal}\n\n\ndef _rule_hit(v, r):\n    op, raw = r.get(\"op\", \">\"), r.get(\"val\", \"\")\n    if op in (\"==\", \"!=\"):\n        try:\n            hit = float(v) == float(raw)\n        except (TypeError, ValueError):\n            hit = str(v).strip() == str(raw).strip()\n        return hit if op == \"==\" else not hit\n    if op == \"contains\":\n        return str(raw).lower() in str(v).lower()\n    try:\n        return bool(_RULE_OPS[op](float(v), float(raw)))\n    except (TypeError, ValueError, KeyError):\n        return False\n\n\ndef table_frame(df, b):\n    cols = [c for c in b.get(\"columns\", []) if c.get(\"col\")]\n    missing = [c[\"col\"] for c in cols if c[\"col\"] not in df.columns]\n    if missing:\n        raise KeyError(f\"Table column(s) not found: {', '.join(missing)}\")\n    if not cols:\n        raise ValueError(\"Pick at least one column for the table\")\n    d = _apply_filters(df, b.get(\"filters\"))[[c[\"col\"] for c in cols]]\n    srt = b.get(\"sort\") or {}\n    if srt.get(\"col\") in d.columns:\n        col = d[srt[\"col\"]]\n        key = None\n        if not pd.api.types.is_numeric_dtype(col):\n            conv = pd.to_numeric(col.astype(str).str.replace(\",\", \"\", regex=False), errors=\"coerce\")\n            if len(col) and conv.notna().mean() > 0.9:\n                key = lambda _s, _c=conv: _c.loc[_s.index]\n        d = d.sort_values(srt[\"col\"], ascending=not srt.get(\"desc\", True), kind=\"stable\", na_position=\"last\", key=key)\n    return d, cols\n\n\nimport re as _re\n_PLAIN_INT = _re.compile(r\"(^|_)(id|code|key|no|day|date|week|month|year|yyyymm|yyyymmdd|period|phone|zip)($|_)\", _re.I)\n\n\ndef _fmt_cell(v, c):\n    f = c.get(\"fmt\", \"auto\")\n    if f == \"auto\":\n        if isinstance(v, (int, np.integer)):\n            return str(v) if (_PLAIN_INT.search(str(c.get(\"col\", \"\"))) or 19000101 <= v <= 21001231) else f\"{v:,}\"\n        if isinstance(v, (float, np.floating)):\n            return \"\u2013\" if np.isnan(v) else (f\"{v:,.0f}\" if float(v).is_integer() else f\"{v:,.2f}\")\n        if isinstance(v, pd.Timestamp):\n            return v.strftime(\"%Y-%m-%d\")\n        return \"\" if v is None or (not isinstance(v, str) and pd.isna(v)) else str(v)\n    return fmt_value(v, f, c.get(\"dec\"))\n\n\ndef _draw_table(cv, b, df, x0, top, w, full=None):\n    S = cv.S\n    title = b.get(\"title\") or \"Detail\"\n    cv.text(x0, top, title, fontsize=13, weight=\"bold\", color=S[\"dark\"])\n    try:\n        d, cols = (full if full is not None else table_frame(df, b))\n    except Exception as e:\n        cv.text(x0, top + 0.4, f\"Could not draw this table: {e}\", fontsize=10, color=S[\"highlight\"])\n        print(f\"[Table '{title}'] {e}\")\n        return\n    total = len(d)\n    n = int(b.get(\"top_n\") or 0)\n    shown = d.head(n) if n > 0 else d\n    note = f\"Showing {len(shown):,} of {total:,} rows\" if len(shown) < total else f\"{total:,} rows\"\n    if b.get(\"xlsx\", True) and len(shown) < total:\n        note += \" \u00b7 full table in the attached Excel file\"\n    cv.text(x0, top + 0.3, note, fontsize=9.5, color=S[\"grey\"])\n    rows = len(shown) + 1\n    h = 0.32 * rows\n    ax = cv.ax(x0, top + 0.6, w, h)\n    ax.set_axis_off()\n    text = [[_fmt_cell(v, c) for v, c in zip(row, cols)] for row in shown.itertuples(index=False)]\n    headers = [c.get(\"label\") or c[\"col\"] for c in cols]\n    if not text:\n        text = [[\"\" for _ in cols]]\n    # column widths proportional to content length\n    lens = [max([len(h_)] + [len(r[i]) for r in text[:200]]) for i, h_ in enumerate(headers)]\n    tot = sum(max(l, 4) for l in lens)\n    widths = [max(l, 4) / tot for l in lens]\n    t = ax.table(cellText=text, colLabels=headers, colWidths=widths, bbox=[0, 0, 1, 1], cellLoc=\"center\")\n    t.auto_set_font_size(False); t.set_fontsize(9.5)\n    rules = b.get(\"rules\") or []\n    numeric = [pd.api.types.is_numeric_dtype(d[c[\"col\"]]) for c in cols]\n    for (r, ci), cell in t.get_celld().items():\n        cell.set_edgecolor(S[\"rule\"]); cell.set_linewidth(0.8)\n        if numeric[ci]:\n            cell.get_text().set_ha(\"right\"); cell.PAD = 0.05\n        if r == 0:\n            cell.set_facecolor(S[\"kpi_header\"]); cell.get_text().set_color(\"white\"); cell.get_text().set_weight(\"bold\")\n            cell.get_text().set_ha(\"center\")\n            continue\n        cell.set_facecolor(S[\"bg\"]); cell.get_text().set_color(S[\"text\"])\n        if r - 1 >= len(shown):\n            continue\n        v = shown.iloc[r - 1, ci]\n        for rule in rules:\n            if rule.get(\"col\") != cols[ci][\"col\"] or not _rule_hit(v, rule):\n                continue\n            st = rule.get(\"style\", \"highlight\")\n            if st == \"highlight\":\n                cell.set_facecolor(S[\"soft\"]); cell.get_text().set_color(S[\"highlight\"]); cell.get_text().set_weight(\"bold\")\n            elif st == \"red text\":\n                cell.get_text().set_color(S[\"highlight\"]); cell.get_text().set_weight(\"bold\")\n            elif st == \"muted\":\n                cell.get_text().set_color(S[\"light\"])\n            elif st == \"bold\":\n                cell.get_text().set_weight(\"bold\"); cell.get_text().set_color(S[\"dark\"])\n            break\n\n\ndef _write_xlsx(path, tables, S):\n    from openpyxl.styles import Font, PatternFill, Alignment\n    from openpyxl.formatting.rule import CellIsRule, FormulaRule\n    from openpyxl.utils import get_column_letter\n    with pd.ExcelWriter(path, engine=\"openpyxl\") as xw:\n        used = set()\n        for b, (d, cols) in tables:\n            name = \"\".join(ch for ch in (b.get(\"title\") or \"Detail\") if ch not in '[]:*?/\\\\')[:28] or \"Detail\"\n            base, k = name, 2\n            while name in used:\n                name = f\"{base[:25]} {k}\"; k += 1\n            used.add(name)\n            out = d.copy()\n            out.columns = [c.get(\"label\") or c[\"col\"] for c in cols]\n            for c in out.columns:\n                if pd.api.types.is_datetime64_any_dtype(out[c]) and getattr(out[c].dt, \"tz\", None) is not None:\n                    out[c] = out[c].dt.tz_localize(None)\n            out.to_excel(xw, sheet_name=name, index=False)\n            ws = xw.sheets[name]\n            hx = S[\"kpi_header\"].lstrip(\"#\")\n            for cell in ws[1]:\n                cell.font = Font(bold=True, color=\"FFFFFF\"); cell.fill = PatternFill(\"solid\", fgColor=hx)\n                cell.alignment = Alignment(horizontal=\"center\", vertical=\"center\", wrap_text=True)\n            ws.freeze_panes = \"A2\"\n            if ws.max_row > 1:\n                ws.auto_filter.ref = ws.dimensions\n            for i, c in enumerate(cols, start=1):\n                L = get_column_letter(i)\n                width = max([len(str(out.columns[i - 1]))] + [len(str(v)) for v in out.iloc[:500, i - 1]]) + 2\n                ws.column_dimensions[L].width = min(max(width, 9), 45)\n                f = c.get(\"fmt\", \"auto\"); dec = c.get(\"dec\")\n                nf = None\n                if f == \"pct\":\n                    nf = \"0\" + (\".\" + \"0\" * (1 if dec is None else dec) if (1 if dec is None else dec) else \"\") + \"%\"\n                elif f in (\"number\", \"compact\"):\n                    dd = 0 if dec is None else dec\n                    nf = \"#,##0\" + (\".\" + \"0\" * dd if dd else \"\")\n                if nf:\n                    for row in ws.iter_rows(min_row=2, min_col=i, max_col=i):\n                        row[0].number_format = nf\n            rng_last = ws.max_row\n            if rng_last < 2:\n                continue\n            soft, hl = S[\"soft\"].lstrip(\"#\"), S[\"highlight\"].lstrip(\"#\")\n            for rule in b.get(\"rules\") or []:\n                names = [c[\"col\"] for c in cols]\n                if rule.get(\"col\") not in names:\n                    continue\n                L = get_column_letter(names.index(rule[\"col\"]) + 1)\n                ref = f\"{L}2:{L}{rng_last}\"\n                st = rule.get(\"style\", \"highlight\")\n                font = Font(color=hl, bold=True) if st in (\"highlight\", \"red text\") else Font(color=\"BFBFBF\") if st == \"muted\" else Font(bold=True)\n                fill = PatternFill(\"solid\", fgColor=soft, bgColor=soft) if st == \"highlight\" else None\n                op, raw = rule.get(\"op\", \">\"), rule.get(\"val\", \"\")\n                try:\n                    num = float(raw); val = [str(int(num)) if num.is_integer() else str(num)]\n                except (TypeError, ValueError):\n                    num = None; val = ['\"' + str(raw).replace('\"', '\"\"') + '\"']\n                kw = {\"font\": font}\n                if fill is not None:\n                    kw[\"fill\"] = fill\n                if op == \"contains\":\n                    ws.conditional_formatting.add(ref, FormulaRule(formula=[f'ISNUMBER(SEARCH(\"{str(raw)}\",{L}2))'], **kw))\n                else:\n                    xop = {\">\": \"greaterThan\", \">=\": \"greaterThanOrEqual\", \"<\": \"lessThan\", \"<=\": \"lessThanOrEqual\",\n                           \"==\": \"equal\", \"!=\": \"notEqual\"}.get(op)\n                    if xop:\n                        ws.conditional_formatting.add(ref, CellIsRule(operator=xop, formula=val, **kw))\n\n\ndef check_columns(df, config):\n    \"\"\"Print any column used in the config that is missing from df. Returns the missing list.\"\"\"\n    used = set()\n\n    def walk(o):\n        if isinstance(o, dict):\n            for k, v in o.items():\n                if k in (\"col\", \"x\", \"split\") and isinstance(v, str) and v:\n                    used.add(v)\n                else:\n                    walk(v)\n        elif isinstance(o, list):\n            for v in o:\n                walk(v)\n    walk(config.get(\"blocks\", []))\n    missing = sorted(c for c in used if c not in df.columns)\n    if missing:\n        print(\"Columns not found in the DataFrame:\", \", \".join(missing))\n        print(\"Available:\", \", \".join(map(str, df.columns)))\n    return missing\n\n\n# ---------------- main entry ----------------\ndef build_dashboard(df, config, save=True, show=True):\n    \"\"\"Render the dashboard described by `config` from DataFrame `df`.\n    Returns the matplotlib Figure. Saves PNG (and Excel for tables) when save=True.\"\"\"\n    if not isinstance(df, pd.DataFrame):\n        raise TypeError(f\"build_dashboard needs a pandas DataFrame, got {type(df).__module__}.{type(df).__name__}\")\n    check_columns(df, config)\n    S = {**_DEFAULT_STYLE, **(config.get(\"style\") or {})}\n    plt.rcParams[\"font.family\"] = [S.get(\"font\") or \"DejaVu Sans\", \"DejaVu Sans\"]\n    out_cfg = config.get(\"output\") or {}\n    width = float(out_cfg.get(\"width\") or 12)\n    margin = 0.45\n    inner = width - 2 * margin\n    blocks = [b for b in config.get(\"blocks\", []) if b.get(\"type\") in (\"kpi\", \"chart\", \"table\")]\n    # pre-compute tables (row counts drive height)\n    tables = {}\n    for i, b in enumerate(blocks):\n        if b[\"type\"] == \"table\":\n            try:\n                tables[i] = table_frame(df, b)\n                n = int(b.get(\"top_n\") or 0)\n                b[\"_rows\"] = min(len(tables[i][0]), n) if n > 0 else len(tables[i][0])\n                b[\"_rows\"] = max(b[\"_rows\"], 1)\n            except Exception as e:\n                print(f\"[Table '{b.get('title')}'] {e}\")\n                b[\"_rows\"] = 1\n    rows = _rows(blocks)\n    head_h = 0.95 if config.get(\"subtitle\") else 0.75\n    gap = 0.4\n    heights = [max(_block_height(b, width) for b in r) for r in rows]\n    total_h = margin + head_h + sum(heights) + gap * max(len(rows) - 1, 0) + margin\n    cv = _Canvas(width, total_h, S)\n    cv.text(margin, margin - 0.05, config.get(\"title\") or \"Dashboard\", fontsize=20, weight=\"bold\", color=S[\"dark\"])\n    if config.get(\"subtitle\"):\n        cv.text(margin, margin + 0.42, config[\"subtitle\"], fontsize=10.5, color=S[\"grey\"])\n    y = margin + head_h\n    for r, h in zip(rows, heights):\n        cw = inner if len(r) == 1 else (inner - 0.4) / 2\n        for k, b in enumerate(r):\n            x = margin + k * (cw + 0.4)\n            if b[\"type\"] == \"kpi\":\n                _draw_kpi(cv, b, df, x, y, cw)\n            elif b[\"type\"] == \"chart\":\n                _draw_chart(cv, b, df, x, y, cw)\n            else:\n                idx = blocks.index(b)\n                _draw_table(cv, b, df, x, y, cw, tables.get(idx))\n        y += h + gap\n    for b in blocks:\n        b.pop(\"_rows\", None)\n    if save:\n        png = out_cfg.get(\"png\") or \"dashboard.png\"\n        cv.fig.savefig(png, dpi=int(out_cfg.get(\"dpi\") or 200), facecolor=S[\"bg\"])\n        print(f\"Saved {png}\")\n        xl = [(blocks[i], t) for i, t in tables.items() if blocks[i].get(\"xlsx\", True)]\n        if xl:\n            path = out_cfg.get(\"xlsx\") or \"dashboard_table.xlsx\"\n            _write_xlsx(path, xl, S)\n            print(f\"Saved {path}\")\n    if show:\n        plt.show()\n    return cv.fig\n\n\n# ---------------------------------------------------------------------------\n# Chart loop: one section per value of the loop column(s), the same chart set\n# in each section, grey benchmark (total or average per value), PNG + PDF.\n# ---------------------------------------------------------------------------\nimport os\nimport re\nimport datetime as _dt\nfrom matplotlib.backends.backend_pdf import PdfPages\n\n_ADDITIVE = (\"sum\", \"count\", \"nunique\")\n_FIG_W = {1: 10.0, 2: 12.5, 3: 15.5, 4: 18.5}\n\n\ndef _label_of(v):\n    if v is None:\n        return \"(blank)\"\n    if isinstance(v, str):\n        return v.strip() or \"(blank)\"\n    try:\n        if pd.isna(v):\n            return \"(blank)\"\n    except (TypeError, ValueError):\n        pass\n    return _xlabel(v)\n\n\ndef _labels(s):\n    \"\"\"Text label for every row (vectorised for common dtypes).\"\"\"\n    if pd.api.types.is_object_dtype(s) or pd.api.types.is_string_dtype(s) or isinstance(s.dtype, pd.CategoricalDtype):\n        t = s.astype(object).where(s.notna(), None)\n        t = t.map(lambda v: \"(blank)\" if v is None else (str(v).strip() or \"(blank)\"))\n        return t.astype(object)\n    return s.map(_label_of).astype(object)\n\n\ndef _name_key(lab):\n    try:\n        return (0, float(lab), \"\")\n    except (TypeError, ValueError):\n        return (1, 0.0, str(lab).lower())\n\n\ndef _only_set(spec):\n    raw = spec.get(\"only\") or []\n    if isinstance(raw, str):\n        raw = raw.split(\",\")\n    return {str(v).strip() for v in raw if str(v).strip()}\n\n\ndef loop_sections(df, loop):\n    \"\"\"List of sections: {cols, values, mask, rows}. Also returns group counts for averages.\"\"\"\n    specs = [c for c in (loop.get(\"columns\") or []) if c.get(\"col\")]\n    if not specs:\n        raise ValueError(\"Pick at least one loop column\")\n    missing = [c[\"col\"] for c in specs if c[\"col\"] not in df.columns]\n    if missing:\n        raise KeyError(f\"Loop column(s) not found: {', '.join(missing)}\")\n    mode = loop.get(\"mode\", \"each\")\n    skip_blank = loop.get(\"skip_blank\", True)\n    min_rows = int(loop.get(\"min_rows\") or 0)\n    top_n = int(loop.get(\"top_n\") or 0)\n    sort = loop.get(\"sort\", \"rows\")\n    labs = {c[\"col\"]: _labels(df[c[\"col\"]]) for c in specs}\n    sections, groups = [], {}\n\n    def order(items):  # items: list of (key, rows)\n        if sort == \"name\":\n            return sorted(items, key=lambda kv: tuple(_name_key(k) for k in (kv[0] if isinstance(kv[0], tuple) else (kv[0],))))\n        return sorted(items, key=lambda kv: -kv[1])\n\n    if mode == \"combo\" and len(specs) > 1:\n        cols = [c[\"col\"] for c in specs]\n        frame = pd.DataFrame(labs)\n        counts = frame.groupby(cols, sort=False).size()\n        anyblank = pd.concat([labs[c] == \"(blank)\" for c in cols], axis=1).any(axis=1)\n        groups[\" \u00d7 \".join(cols)] = frame[cols].astype(str).agg(\" \u00d7 \".join, axis=1).where(~anyblank)\n        items = []\n        for key, n in counts.items():\n            if skip_blank and \"(blank)\" in key:\n                continue\n            if any(_only_set(sp) and k not in _only_set(sp) for sp, k in zip(specs, key)):\n                continue\n            if n < min_rows:\n                continue\n            items.append((key, int(n)))\n        items = order(items)\n        if sort == \"rows\" and top_n > 0:\n            items = items[:top_n]\n        elif top_n > 0:\n            items = sorted(sorted(items, key=lambda kv: -kv[1])[:top_n], key=lambda kv: tuple(_name_key(k) for k in kv[0]))\n        for key, n in items:\n            m = pd.Series(True, index=df.index)\n            for c, k in zip(cols, key):\n                m &= labs[c] == k\n            sections.append({\"cols\": cols, \"values\": list(key), \"mask\": m, \"rows\": n})\n    else:\n        for sp in specs:\n            c = sp[\"col\"]\n            counts = labs[c].value_counts(sort=False)\n            groups[c] = labs[c].where(labs[c] != \"(blank)\")\n            only = _only_set(sp)\n            items = [(k, int(n)) for k, n in counts.items()\n                     if not (skip_blank and k == \"(blank)\") and (not only or k in only) and n >= min_rows]\n            if top_n > 0:\n                items = sorted(items, key=lambda kv: -kv[1])[:top_n]\n            items = order(items)\n            for k, n in items:\n                sections.append({\"cols\": [c], \"values\": [k], \"mask\": labs[c] == k, \"rows\": n})\n    return sections, groups\n\n\n_WILD = re.compile(r\"\\{([^{}]+)\\}\")\n\n\ndef fill(template, ctx):\n    \"\"\"Replace {name} wildcards; unknown names stay as they are.\n    A part between ' \u00b7 ' separators is dropped when its wildcards are all empty.\"\"\"\n    if not template:\n        return \"\"\n    low = {str(k).lower(): v for k, v in ctx.items()}\n\n    def val(k):\n        k = k.strip()\n        if k in ctx:\n            return str(ctx[k])\n        return None if k.lower() not in low else str(low[k.lower()])\n\n    parts = []\n    for part in str(template).split(\" \u00b7 \"):\n        names = _WILD.findall(part)\n        vals = [val(k) for k in names]\n        if names and all(v == \"\" for v in vals):\n            continue\n        parts.append(_WILD.sub(lambda m: (lambda v: m.group(0) if v is None else v)(val(m.group(1))), part))\n    return \" \u00b7 \".join(parts)\n\n\ndef _safe_name(s, default):\n    s = str(s).replace(\"\u00d7\", \"x\")\n    s = re.sub(r'[\\\\/:*?\"<>|\\s]+', \"_\", str(s)).strip(\"._\")\n    return s[:100] or default\n\n\ndef _bench_for(base, ch, ctx, grp, labels):\n    mode = ch.get(\"benchmark\", \"auto\")\n    kind = ch.get(\"kind\", \"line\")\n    if mode == \"none\" or kind == \"stacked\" or ch.get(\"split\"):\n        return None\n    series = ch.get(\"series\") or []\n    if not series:\n        return None\n    idx = next((i for i, s in enumerate(series) if s.get(\"focus\")), 0)\n    s = series[idx]\n    m = s.get(\"measure\") or {}\n    if mode == \"auto\":\n        mode = \"avg\" if m.get(\"func\", \"sum\") in _ADDITIVE else \"total\"\n    x = ch.get(\"x\")\n    if mode == \"avg\":\n        if grp is None:\n            return None\n        tab = measure_by(base.assign(__grp=grp), m, [x, \"__grp\"])\n        tab = tab[tab.index.get_level_values(1).notna()].unstack(\"__grp\")\n        if m.get(\"func\", \"sum\") in _ADDITIVE:\n            tab = tab.fillna(0)\n        vals = tab.mean(axis=1)\n        label = fill(labels.get(\"avg\") or \"Avg per {column}\", ctx)\n    else:\n        vals = measure_by(base, m, x)\n        label = fill(labels.get(\"total\") or \"All\", ctx)\n    axis = s.get(\"axis\", \"left\") if kind == \"combo\" else \"left\"\n    return {\"values\": vals, \"label\": label, \"axis\": axis, \"fmt\": s.get(\"fmt\", \"number\"), \"series\": idx}\n\n\ndef _prep_chart(ch, base, sec_ctx, grp, lay):\n    b = {k: v for k, v in ch.items()}\n    series = [dict(s) for s in (ch.get(\"series\") or [])]\n    if series and not any(s.get(\"focus\") for s in series) and not ch.get(\"split\"):\n        series[0][\"focus\"] = True\n    focus = next((s for s in series if s.get(\"focus\")), series[0] if series else {})\n    ctx = dict(sec_ctx)\n    ctx.update({\"chart\": ch.get(\"name\") or \"Chart\", \"x\": ch.get(\"x\") or \"\",\n                \"measure\": fill(focus.get(\"label\") or \"\", sec_ctx) if series else \"\"})\n    try:\n        bench = _bench_for(base, dict(ch, series=series), ctx, grp, lay.get(\"bench_labels\") or {})\n    except Exception:\n        bench = None  # the chart itself reports the problem\n    ctx[\"bench\"] = bench[\"label\"] if bench else \"\"\n    for s in series:\n        s[\"label\"] = fill(s.get(\"label\") or \"\", ctx)\n    b[\"series\"] = series\n    b[\"title\"] = fill(ch.get(\"title\") or lay.get(\"chart_title\") or \"{chart}\", ctx)\n    b[\"subtitle\"] = fill(ch.get(\"subtitle\") if ch.get(\"subtitle\") is not None and ch.get(\"subtitle\") != \"\" else lay.get(\"chart_subtitle\", \"\"), ctx)\n    if bench is not None:\n        b[\"_bench\"] = bench\n    if ch.get(\"kind\") in (\"column\", \"hbar\") and not ch.get(\"split\"):\n        b[\"_focus_bars\"] = True\n    return b\n\n\ndef _section_figure(sub, base, sec, ctx, cfg, S, grp):\n    lay = cfg.get(\"layout\") or {}\n    per = min(4, max(1, int(lay.get(\"per_row\") or 2)))\n    width = float((cfg.get(\"output\") or {}).get(\"width\") or _FIG_W[per])\n    margin, gap = 0.45, 0.45\n    inner = width - 2 * margin\n    cw = (inner - gap * (per - 1)) / per\n    charts = [ch for ch in (cfg.get(\"charts\") or []) if ch.get(\"enabled\", True)]\n    blocks = [_prep_chart(ch, base, ctx, grp, lay) for ch in charts]\n    rows = [blocks[i:i + per] for i in range(0, len(blocks), per)]\n    heights = [max(_HEIGHTS.get(b.get(\"height\", \"M\"), 3.3) + (0.3 if b.get(\"subtitle\") else 0.05) for b in r) for r in rows]\n    title = fill(lay.get(\"section_title\") or \"{column}: {value}\", ctx)\n    subtitle = fill(lay.get(\"section_subtitle\") or \"\", ctx)\n    head_h = 1.0 if subtitle else 0.75\n    total_h = margin + head_h + sum(heights) + gap * max(len(rows) - 1, 0) + margin\n    cv = _Canvas(width, max(total_h, 1.6), S)\n    cv.text(margin, margin - 0.08, title, fontsize=18, weight=\"bold\", color=S[\"dark\"])\n    if subtitle:\n        cv.text(margin, margin + 0.42, subtitle, fontsize=11, color=S[\"grey\"])\n    cv.fig.add_artist(plt.Line2D([margin / width, 1 - margin / width], [1 - (margin + head_h - 0.18) / cv.H] * 2,\n                                 color=S[\"rule\"], lw=1))\n    y = margin + head_h\n    for r, h in zip(rows, heights):\n        for k, b in enumerate(r):\n            _draw_chart(cv, b, sub, margin + k * (cw + gap), y, cw)\n        y += h + gap\n    if not blocks:\n        cv.text(margin, y, \"Add at least one chart to the chart set.\", fontsize=11, color=S[\"highlight\"])\n    return cv.fig\n\n\ndef _contents_figure(rows, S, title):\n    n = len(rows)\n    h = 1.3 + 0.3 * (n + 1)\n    cv = _Canvas(8.27, max(h, 3), S)\n    cv.text(0.5, 0.4, title or \"Contents\", fontsize=18, weight=\"bold\", color=S[\"dark\"])\n    ax = cv.ax(0.5, 1.0, 7.27, 0.3 * (n + 1))\n    ax.set_axis_off()\n    t = ax.table(cellText=rows or [[\"\", \"\", \"\", \"\", \"\"]], colLabels=[\"#\", \"Column\", \"Value\", \"Rows\", \"Share\"],\n                 colWidths=[.07, .28, .35, .15, .15], bbox=[0, 0, 1, 1], cellLoc=\"left\")\n    t.auto_set_font_size(False); t.set_fontsize(9.5)\n    for (r, c), cell in t.get_celld().items():\n        cell.set_edgecolor(S[\"rule\"])\n        if r == 0:\n            cell.set_facecolor(S[\"kpi_header\"]); cell.get_text().set_color(\"white\"); cell.get_text().set_weight(\"bold\")\n        else:\n            cell.get_text().set_color(S[\"text\"])\n        if c >= 3:\n            cell.get_text().set_ha(\"right\")\n    return cv.fig\n\n\ndef _used_cols(config):\n    used = set()\n\n    def walk(o):\n        if isinstance(o, dict):\n            for k, v in o.items():\n                if k in (\"col\", \"x\", \"split\") and isinstance(v, str) and v:\n                    used.add(v)\n                else:\n                    walk(v)\n        elif isinstance(o, list):\n            for v in o:\n                walk(v)\n    walk([config.get(\"charts\", []), config.get(\"loop\", {}), config.get(\"filters\", [])])\n    return used\n\n\ndef build_loop(df, config, save=True, show=None):\n    \"\"\"Draw the chart set for every value of the loop column(s).\n    Saves one PNG per value and one PDF with all values. Returns a list of sections.\"\"\"\n    if not isinstance(df, pd.DataFrame):\n        raise TypeError(f\"build_loop needs a pandas DataFrame, got {type(df).__module__}.{type(df).__name__}\")\n    missing = sorted(c for c in _used_cols(config) if c not in df.columns)\n    if missing:\n        print(\"Columns not found in the DataFrame:\", \", \".join(missing))\n        print(\"Available:\", \", \".join(map(str, df.columns)))\n    S = {**_DEFAULT_STYLE, **(config.get(\"style\") or {})}\n    plt.rcParams[\"font.family\"] = [S.get(\"font\") or \"DejaVu Sans\", \"DejaVu Sans\"]\n    out = config.get(\"output\") or {}\n    lay = config.get(\"layout\") or {}\n    base = _apply_filters(df, config.get(\"filters\"))\n    try:\n        sections, groups = loop_sections(base, config.get(\"loop\") or {})\n    except (KeyError, ValueError) as e:\n        print(\"Cannot loop:\", str(e).strip(\"'\\\"\"))\n        return []\n    cap = int((config.get(\"loop\") or {}).get(\"max_sections\") or 0)\n    if cap and len(sections) > cap:\n        print(f\"{len(sections)} values found; drawing the first {cap} (raise 'Max sections' to draw more).\")\n        sections = sections[:cap]\n    if not sections:\n        print(\"No values to loop over. Check the loop columns, filters, 'only these values' and minimum rows.\")\n        return []\n    show = out.get(\"show\", \"first\") if show is None else show\n    folder = out.get(\"folder\") or \"loop_charts\"\n    dpi = int(out.get(\"dpi\") or 150)\n    total = len(base)\n    today = _dt.date.today().isoformat()\n    pdf = None\n    if save:\n        os.makedirs(folder, exist_ok=True)\n        if out.get(\"pdf\", \"loop_charts.pdf\"):\n            pdf = PdfPages(os.path.join(folder, out.get(\"pdf\") or \"loop_charts.pdf\"))\n    try:\n        from IPython.display import display as _display\n    except Exception:\n        _display = None\n    results, used_names = [], set()\n    try:\n        if pdf is not None and lay.get(\"contents\", True):\n            rows = [[str(i + 1), \" \u00d7 \".join(s[\"cols\"]), \" \u00d7 \".join(s[\"values\"]), f\"{s['rows']:,}\",\n                     f\"{s['rows'] / total:.1%}\" if total else \"\u2013\"] for i, s in enumerate(sections)]\n            cf = _contents_figure(rows, S, fill(lay.get(\"contents_title\") or \"Contents\", {\"today\": today, \"n\": len(sections)}))\n            pdf.savefig(cf, facecolor=S[\"bg\"]); plt.close(cf)\n        for i, sec in enumerate(sections):\n            ctx = {\"column\": \" \u00d7 \".join(sec[\"cols\"]), \"value\": \" \u00d7 \".join(sec[\"values\"]),\n                   \"rows\": f\"{sec['rows']:,}\", \"share\": f\"{sec['rows'] / total:.1%}\" if total else \"\u2013\",\n                   \"i\": i + 1, \"n\": len(sections), \"total_rows\": f\"{total:,}\", \"today\": today}\n            ctx.update({c: v for c, v in zip(sec[\"cols\"], sec[\"values\"])})\n            sub = base[sec[\"mask\"]]\n            grp = groups.get(\" \u00d7 \".join(sec[\"cols\"]) if len(sec[\"cols\"]) > 1 else sec[\"cols\"][0])\n            try:\n                fig = _section_figure(sub, base, sec, ctx, config, S, grp)\n            except Exception as e:\n                print(f\"[Section {ctx['column']} = {ctx['value']}] {e}\")\n                continue\n            path = None\n            if save:\n                name = _safe_name(fill(out.get(\"png\") or \"{column}_{value}\", ctx), f\"section_{i + 1}\")\n                base_name, k = name, 2\n                while name.lower() in used_names:\n                    name = f\"{base_name}_{k}\"; k += 1\n                used_names.add(name.lower())\n                path = os.path.join(folder, name + \".png\")\n                fig.savefig(path, dpi=dpi, facecolor=S[\"bg\"])\n                if pdf is not None:\n                    pdf.savefig(fig, facecolor=S[\"bg\"])\n            if _display is not None and (show == \"all\" or (show == \"first\" and i < 3)):\n                _display(fig)\n            plt.close(fig)\n            results.append({\"column\": ctx[\"column\"], \"value\": ctx[\"value\"], \"rows\": sec[\"rows\"], \"png\": path})\n    finally:\n        if pdf is not None:\n            pdf.close()\n    if save:\n        print(f\"Saved {len(results)} PNG file(s) in '{folder}/'\" +\n              (f\" and {os.path.join(folder, out.get('pdf') or 'loop_charts.pdf')}\" if pdf is not None else \"\"))\n    if show == \"first\" and len(results) > 3:\n        print(f\"Showing the first 3 of {len(results)} sections here; all are in the files.\")\n    return results";
+'use strict';
+/* ============ utils ============ */
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+const clone = o => JSON.parse(JSON.stringify(o));
+const KEY = 'clb.v1', VIS = 'clb.vis', DIAG = 'clb.diag';
+let toastT;
+function toast(msg, ms = 2200) { const t = $('#toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('on'), ms); }
+
+/* ============ diagnostics ============ */
+const diagLog = [];
+function logErr(where, e) {
+  const line = `${new Date().toISOString()} [${where}] ${e && e.message ? e.message : e}`;
+  diagLog.push(line); if (diagLog.length > 50) diagLog.shift();
+  try { localStorage.setItem(DIAG, JSON.stringify(diagLog)); } catch (_) {}
+}
+window.addEventListener('error', e => logErr('window', e.error || e.message));
+window.addEventListener('unhandledrejection', e => logErr('promise', e.reason));
+try { (JSON.parse(localStorage.getItem(DIAG) || '[]') || []).slice(-50).forEach(l => typeof l === 'string' && diagLog.push(l)); } catch (_) {}
+
+/* ============ schema & sanitize ============ */
+const FUNCS = [['sum','Sum'],['count','Count (rows, or non-blank of column)'],['nunique','Distinct count'],['mean','Average'],['min','Min'],['max','Max'],['ratio','Ratio  A ÷ B']];
+const OPS = [['==','='],['!=','≠'],['>','>'],['>=','≥'],['<','<'],['<=','≤'],['in','in list'],['not in','not in list'],['contains','contains'],['is blank','is blank'],['not blank','not blank']];
+const KINDS = [['line','Line'],['area','Area'],['column','Column'],['stacked','Stacked columns (split)'],['hbar','Horizontal bar (ranked)'],['combo','Combo: bars + line (right axis)']];
+const LABELS = [['last','End labels (recommended)'],['ends','First and last'],['minmax','Min & max of focus'],['all','Every point'],['none','None']];
+const FMTS = [['number','Number 1,234'],['compact','Compact 1.2M'],['pct','Percent 12.3%']];
+const BHL = [['none','None (all bars red)'],['last','Last bar'],['max','Highest'],['min','Lowest'],['values','Chosen x values'],['above','Above a threshold'],['below','Below a threshold']];
+const BENCH = [['auto','Auto (avg per value for sum/count, total for rates)'],['avg','Average per value'],['total','Total of all data'],['none','No benchmark']];
+const THEMES = ['earth','forest','sea','wind'];
+const BASE_WILD = ['column','value','rows','share','i','n','total_rows','today','chart','x','measure','bench'];
+
+const S = (v, max = 200) => (typeof v === 'string' ? v : v == null ? '' : String(v)).slice(0, max);
+const oneOf = (v, list, d) => list.some(x => (Array.isArray(x) ? x[0] : x) === v) ? v : d;
+const N = (v, d, lo, hi) => { const n = Number(v); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, Math.round(n))) : d; };
+const NS = (v, max = 30) => (v === '' || v == null) ? '' : (Number.isFinite(Number(v)) ? String(Number(v)).slice(0, max) : '');
+const arr = (v, max) => (Array.isArray(v) ? v : []).filter(x => x && typeof x === 'object').slice(0, max);
+
+const T = {
+  measure: () => ({ func: 'sum', col: '', filters: [] }),
+  filter: () => ({ col: '', op: '==', val: '' }),
+  series: () => ({ id: uid(), label: '{value}', measure: { func: 'count', col: '', filters: [] }, focus: false, axis: 'left', fmt: 'number' }),
+};
+function normFilter(f) { return { col: S(f.col, 120), op: oneOf(f.op, OPS, '=='), val: S(f.val, 500) }; }
+function normMeasure(m, depth = 0) {
+  m = m && typeof m === 'object' ? m : {};
+  const func = oneOf(m.func, FUNCS, 'sum');
+  if (func === 'ratio' && depth === 0) return { func, num: normMeasure(m.num || { func: 'count' }, 1), den: normMeasure(m.den || { func: 'count' }, 1) };
+  return { func: func === 'ratio' ? 'sum' : func, col: S(m.col, 120), filters: arr(m.filters, 20).map(normFilter) };
+}
+function normSeries(s) { return { id: S(s.id, 40) || uid(), label: S(s.label, 80), measure: normMeasure(s.measure), focus: !!s.focus, axis: oneOf(s.axis, ['left', 'right'], 'left'), fmt: oneOf(s.fmt, FMTS, 'number') }; }
+function normChart(b) {
+  b = b && typeof b === 'object' ? b : {};
+  const bh = b.bar_highlight && typeof b.bar_highlight === 'object' ? b.bar_highlight : {};
+  const ref = b.ref && typeof b.ref === 'object' ? b.ref : {};
+  return { id: S(b.id, 40) || uid(), enabled: b.enabled !== false, name: S(b.name, 80) || 'Chart', kind: oneOf(b.kind, KINDS, 'line'), height: oneOf(b.height, ['S', 'M', 'L'], 'M'),
+    title: S(b.title, 160), subtitle: S(b.subtitle, 200), x: S(b.x, 120), x_sort: oneOf(b.x_sort, ['asc', 'desc', 'none', 'value'], 'asc'), top_n: N(b.top_n, 0, 0, 500),
+    series: arr(b.series, 6).map(normSeries), split: S(b.split, 120), focus_values: S(Array.isArray(b.focus_values) ? b.focus_values.join(', ') : b.focus_values, 300),
+    bar_highlight: { mode: oneOf(bh.mode, BHL, 'none'), values: S(Array.isArray(bh.values) ? bh.values.join(', ') : bh.values, 300), threshold: NS(bh.threshold) },
+    labels: oneOf(b.labels, LABELS, 'last'), y_fmt: oneOf(b.y_fmt, [['', ''], ...FMTS], ''), ref: { value: NS(ref.value), label: S(ref.label, 40) },
+    benchmark: oneOf(b.benchmark, BENCH, 'auto') };
+}
+function newChart(n) { const c = normChart({ name: 'Chart ' + (n || 1) }); c.series = [Object.assign(T.series(), { focus: true })]; return c; }
+function normLoop(l) {
+  l = l && typeof l === 'object' ? l : {};
+  const cols = arr(l.cols, 6).map(c => ({ id: S(c.id, 40) || uid(), col: S(c.col, 120).trim(), only: S(c.only, 500) })).filter(c => c.col);
+  const seen = new Set();
+  return { cols: cols.filter(c => !seen.has(c.col) && seen.add(c.col)), mode: oneOf(l.mode, ['each', 'combo'], 'each'), skip_blank: l.skip_blank !== false,
+    sort: oneOf(l.sort, ['rows', 'name'], 'rows'), top_n: N(l.top_n, 0, 0, 1000), min_rows: N(l.min_rows, 0, 0, 1e9), max_sections: N(l.max_sections, 50, 1, 1000) };
+}
+function normLayout(l) {
+  l = l && typeof l === 'object' ? l : {};
+  const str = (v, d, m = 200) => typeof v === 'string' ? v.slice(0, m) : d;
+  return { per_row: oneOf(Number(l.per_row), [1, 2, 3, 4], 2), section_title: str(l.section_title, '{column}: {value}'),
+    section_subtitle: str(l.section_subtitle, '{rows} rows · {share} of all · {i} of {n}'), chart_title: str(l.chart_title, '{chart}'),
+    chart_subtitle: str(l.chart_subtitle, '{value} in red · grey dashed: {bench}'), bench_total: str(l.bench_total, 'All', 60),
+    bench_avg: str(l.bench_avg, 'Avg per {column}', 60), contents: l.contents !== false, contents_title: str(l.contents_title, 'Contents', 80) };
+}
+function normOutput(o) {
+  o = o && typeof o === 'object' ? o : {};
+  const clean = (v, d) => { v = S(v, 100).replace(/[\\:*?"<>|]/g, '').trim(); return v || d; };
+  let pdf = clean(o.pdf, 'loop_charts.pdf').replace(/[\/]/g, '_'); if (!pdf.toLowerCase().endsWith('.pdf')) pdf += '.pdf';
+  return { folder: clean(o.folder, 'loop_charts'), png: clean(o.png, '{column}_{value}').replace(/\.png$/i, '').replace(/[\/]/g, '_'), pdf,
+    dpi: oneOf(Number(o.dpi), [110, 150, 200, 300], 150), show: oneOf(o.show, ['first', 'all', 'none'], 'first') };
+}
+function newProj(title) {
+  return normProj({ title: title || 'New loop', charts: [newChart(1)] });
+}
+function normProj(d) {
+  d = d && typeof d === 'object' ? d : {};
+  const hl = /^#[0-9a-fA-F]{6}$/.test(d.highlight) ? d.highlight : '#E53C41';
+  const ident = v => /^[A-Za-z_][A-Za-z0-9_]*$/.test(v) ? v : 'df';
+  return { id: S(d.id, 40) || uid(), updated: Number.isFinite(Number(d.updated)) ? Number(d.updated) : Date.now(), title: S(d.title, 120) || 'Loop',
+    dfVar: ident(S(d.dfVar, 40)), columns: [...new Set((Array.isArray(d.columns) ? d.columns : []).map(c => S(c, 120).trim()).filter(Boolean))].slice(0, 500),
+    filters: arr(d.filters, 20).map(normFilter), loop: normLoop(d.loop), charts: arr(d.charts, 24).map(normChart), layout: normLayout(d.layout),
+    output: normOutput(d.output), highlight: hl };
+}
+function normState(s) {
+  s = s && typeof s === 'object' ? s : {};
+  const set = s.settings && typeof s.settings === 'object' ? s.settings : {};
+  const projs = arr(s.projects, 100).map(normProj);
+  const seen = new Set(); projs.forEach(d => { if (seen.has(d.id)) d.id = uid(); seen.add(d.id); });
+  return { v: 1, projects: projs, current: S(s.current, 40), changes: N(s.changes, 0, 0, 1e6), lastBackup: N(s.lastBackup, 0, 0, 9e15),
+    settings: { theme: oneOf(set.theme, ['', ...THEMES], ''), lite: !!set.lite } };
+}
+
+/* ============ example ============ */
+function exampleProj() {
+  const M = (func, col, filters) => ({ func, col: col || '', filters: filters || [] });
+  const R = (n, d) => ({ func: 'ratio', num: n, den: d });
+  const AP = [{ col: 'app_status', op: '==', val: 'Approved' }], AC = [{ col: 'transaction_status', op: '==', val: 'Active' }];
+  return normProj({ title: 'Product & region loop', columns: ['app_id', 'txn_id', 'day_decision', 'week_decision', 'month_decision', 'app_status', 'transaction_status', 'amount', 'limit_amt', 'product', 'region'],
+    loop: { cols: [{ col: 'product' }, { col: 'region' }], mode: 'each' },
+    layout: { per_row: 2, section_subtitle: '{rows} transactions · {share} of all · section {i} of {n}' },
+    charts: [
+      { name: 'Approved applications', kind: 'line', x: 'day_decision', series: [{ label: '{value}', measure: M('nunique', 'app_id', AP), focus: true }] },
+      { name: '%AR transaction', kind: 'combo', x: 'day_decision', series: [{ label: 'Transactions', measure: M('count') }, { label: '{value} %AR', measure: R(M('count', '', AC), M('count')), focus: true, axis: 'right', fmt: 'pct' }] },
+      { name: 'Active amount', kind: 'column', x: 'day_decision', labels: 'none', series: [{ label: '{value}', measure: M('sum', 'amount', AC), fmt: 'compact', focus: true }] },
+      { name: 'Status mix', kind: 'stacked', x: 'day_decision', split: 'transaction_status', focus_values: 'Denied', subtitle: 'Denied in red', series: [{ label: 'Transactions', measure: M('count') }] }] });
+}
+
+/* ============ storage ============ */
+let state, storageOK = true;
+function load() {
+  let raw = null;
+  try { raw = localStorage.getItem(KEY); } catch (e) { storageOK = false; logErr('load', e); }
+  try { state = normState(raw ? JSON.parse(raw) : null); } catch (e) { logErr('parse', e); state = normState(null); }
+  if (!state.projects.length) { const d = exampleProj(); state.projects.push(d); state.current = d.id; }
+  if (!state.projects.some(d => d.id === state.current)) state.current = state.projects[0].id;
+}
+let saveT;
+function save(now) {
+  state.changes++;
+  const run = () => { try { localStorage.setItem(KEY, JSON.stringify(state)); storageOK = true; } catch (e) { if (storageOK) { storageOK = false; render(); } logErr('save', e); } };
+  clearTimeout(saveT); if (now) run(); else saveT = setTimeout(run, 250);
+}
+const cur = () => state.projects.find(d => d.id === state.current) || state.projects[0];
+function touch() { const d = cur(); if (d) d.updated = Date.now(); save(); }
+
+/* ============ theme & header scene ============ */
+const PAL = {
+  earth: { sky: ['#EBC9A0', '#F7E9D4'], r: ['#E2B88E', '#CF946A', '#B0704C', '#7E4A33'], sun: '#C8452C', a: '#B0532A', a2: '#C99230' },
+  forest: { sky: ['#C9DFCB', '#EFF4E7'], r: ['#AECBA8', '#84AC82', '#5C8C61', '#3B6948'], sun: '#FFFDF4', a: '#3B7A4D', a2: '#C6613A' },
+  sea: { sky: ['#B8DCE8', '#EDF6F4'], r: ['#A3CEDC', '#74B2C8', '#4690B0', '#256A8C'], sun: '#FFFFFF', a: '#1D7898', a2: '#E0784E' },
+  wind: { sky: ['#CFDBF0', '#F4F2F8'], r: ['#C3CEE6', '#A6B4D7', '#8894C2', '#6772A6'], sun: '#FFFFFF', a: '#4569B3', a2: '#D9A32E' },
+};
+const PHASE = { dawn: { sky: ['#EDB9AC', '#FAE3CF'], tint: '#F2B3A0', k: .22 }, dusk: { sky: ['#D98A7E', '#F4C9A6'], tint: '#6A3E62', k: .42 }, night: { sky: ['#16203D', '#34406A'], tint: '#111933', k: .66 } };
+let theme = 'sea', phase = 'day';
+function rng(a) { return () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+function mix(h1, h2, k) { const p = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16)); const a = p(h1), b = p(h2); return '#' + a.map((v, i) => Math.round(v + (b[i] - v) * k).toString(16).padStart(2, '0')).join(''); }
+function ridge(yBase, amp, seed, freq, W = 800, H = 440) {
+  const r = rng(seed), p = [r() * 6, r() * 6]; let d = `M0 ${H} L`;
+  for (let x = 0; x <= W; x += 5) { const y = yBase - amp * (0.7 * Math.sin(x * freq + p[0]) + 0.3 * Math.sin(x * freq * 2.1 + p[1])); d += `${x} ${y.toFixed(1)} L`; }
+  return d + `${W} ${H}Z`;
+}
+function phaseNow() { const h = new Date().getHours(); return h >= 5 && h < 8 ? 'dawn' : h >= 8 && h < 16 ? 'day' : h >= 16 && h < 19 ? 'dusk' : 'night'; }
+function drawScene() {
+  const P = PAL[theme], ph = PHASE[phase];
+  const sky = ph ? ph.sky : P.sky, rid = P.r.map(c => ph ? mix(c, ph.tint, ph.k) : c);
+  let s = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 440" preserveAspectRatio="xMidYMax slice"><defs><linearGradient id="s" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${sky[0]}"/><stop offset="1" stop-color="${sky[1]}"/></linearGradient><linearGradient id="m" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#fff" stop-opacity=".35"/></linearGradient></defs><rect width="800" height="440" fill="url(#s)"/>`;
+  if (phase === 'night') {
+    const r = rng(9); for (let i = 0; i < 40; i++) s += `<circle cx="${(r() * 800).toFixed(0)}" cy="${(r() * 200).toFixed(0)}" r="${(r() * 1.2 + .4).toFixed(1)}" fill="#fff" opacity="${(r() * .6 + .3).toFixed(2)}"/>`;
+    s += `<circle cx="610" cy="110" r="26" fill="#F4F1E6"/><circle cx="622" cy="102" r="24" fill="${sky[0]}"/>`;
+  } else {
+    s += `<circle cx="610" cy="${phase === 'dusk' ? 170 : 110}" r="34" fill="${phase === 'dusk' ? '#F6D2B0' : P.sun}" opacity=".95"/>`;
+    [[180, 90], [205, 80], [230, 96]].forEach(([x, y]) => { s += `<path d="M${x} ${y} q5 -5 10 0 q5 -5 10 0" fill="none" stroke="#3a3a3a" stroke-width="1.6" opacity=".45"/>`; });
+  }
+  const R = [[246, 26, .0085], [286, 22, .011], [326, 18, .014], [366, 14, .018]];
+  R.forEach(([y, a, f], i) => { s += `<path d="${ridge(y, a, 11 + i * 7, f)}" fill="${rid[i]}"/>`; if (i < 3) s += `<rect x="0" y="${y + a - 4}" width="800" height="46" fill="url(#m)"/>`; });
+  s += '</svg>';
+  $('#scene').src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(s);
+  $('#hdr').classList.toggle('dark', phase === 'dusk' || phase === 'night');
+  const st = document.documentElement.style; st.setProperty('--accent', P.a); st.setProperty('--accent2', P.a2);
+}
+function pickTheme() { theme = state.settings.theme || THEMES[Math.floor(Math.random() * 4)]; phase = phaseNow(); drawScene(); }
+
+/* ============ navigation, back guard, sheets ============ */
+const EMBED = (() => { try { return window.self !== window.top; } catch (_) { return true; } })();
+let tab = 'build', lastBack = 0, sheetOpen = false, EDIT = null, ignorePop = false, lastTpl = null;
+function pushGuard() { try { history.pushState({ clb: 'guard' }, ''); } catch (e) { logErr('history', e); } }
+window.addEventListener('popstate', () => {
+  if (ignorePop) { ignorePop = false; return; }
+  if (sheetOpen) { closeSheet(true); return; }
+  if (EMBED) return; // inside the math-tool hub: let Back go to the hub
+  if (tab !== 'build') { setTab('build'); pushGuard(); return; }
+  const now = Date.now();
+  if (now - lastBack < 2500) { try { history.back(); } catch (_) {} return; }
+  lastBack = now; toast('Swipe back again to leave'); pushGuard();
+});
+function openSheet(title, body, foot) {
+  $('#shTitle').textContent = title; $('#shBody').innerHTML = body; $('#shFoot').innerHTML = foot || '';
+  $('#sheet').classList.add('on'); $('#sheetBg').classList.add('on'); document.body.style.overflow = 'hidden';
+  if (!sheetOpen) { sheetOpen = true; try { history.pushState({ clb: 'sheet' }, ''); } catch (_) {} }
+  $('#shBody').scrollTop = 0;
+}
+function closeSheet(fromPop) {
+  if (!sheetOpen) return;
+  sheetOpen = false; EDIT = null;
+  $('#sheet').classList.remove('on'); $('#sheetBg').classList.remove('on'); document.body.style.overflow = '';
+  if (!fromPop && history.state && history.state.clb === 'sheet') { ignorePop = true; try { history.back(); } catch (_) { ignorePop = false; } setTimeout(() => { ignorePop = false; }, 600); }
+}
+function setTab(t) { tab = t; document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === t)); render(); window.scrollTo(0, 0); }
+
+/* ============ markup helpers ============ */
+const opts = (list, v) => list.map(([k, l]) => `<option value="${esc(k)}"${String(k) === String(v) ? ' selected' : ''}>${esc(l)}</option>`).join('');
+const colList = () => `<datalist id="dl-cols">${cur().columns.map(c => `<option value="${esc(c)}">`).join('')}</datalist>`;
+const inp = (p, v, ph, extra = '') => `<input data-b="${p}" value="${esc(v)}" placeholder="${esc(ph || '')}" ${extra}>`;
+const colInp = (p, v, ph) => inp(p, v, ph || 'column', 'list="dl-cols" autocomplete="off" autocapitalize="off" spellcheck="false"');
+const sel = (p, list, v, rr = true) => `<select data-b="${p}"${rr ? ' data-rr' : ''}>${opts(list, v)}</select>`;
+const chk = (p, v, label, rr = false) => `<label class="check"><input type="checkbox" data-b="${p}" data-t="bool"${v ? ' checked' : ''}${rr ? ' data-rr' : ''}> ${label}</label>`;
+const ctl = (p, i, n) => `<button class="btn i s" data-act="mv" data-p="${p}" data-i="${i}" data-d="-1"${i === 0 ? ' disabled' : ''} aria-label="Move up">↑</button><button class="btn i s" data-act="mv" data-p="${p}" data-i="${i}" data-d="1"${i === n - 1 ? ' disabled' : ''} aria-label="Move down">↓</button><button class="btn i s d" data-act="rm" data-p="${p}" data-i="${i}" aria-label="Remove">✕</button>`;
+/* main-page bindings (data-k = path on the current project) */
+const kin = (p, v, ph, extra = '') => `<input data-k="${p}" value="${esc(v)}" placeholder="${esc(ph || '')}" ${extra}>`;
+const ksel = (p, list, v) => `<select data-k="${p}">${opts(list, v)}</select>`;
+const kchk = (p, v, label) => `<label class="check"><input type="checkbox" data-k="${p}" data-t="bool"${v ? ' checked' : ''}> ${label}</label>`;
+
+function measureSummary(m) {
+  if (!m) return '?';
+  if (m.func === 'ratio') return `${measureSummary(m.num)} ÷ ${measureSummary(m.den)}`;
+  const f = { sum: 'sum', count: 'count', nunique: 'distinct', mean: 'avg', min: 'min', max: 'max' }[m.func] || m.func;
+  const flt = (m.filters || []).filter(x => x.col).map(x => `${x.col} ${x.op} ${x.val}`.trim()).join(' & ');
+  return `${f}(${m.col || (m.func === 'count' ? 'rows' : '?')})${flt ? ' where ' + flt : ''}`;
+}
+function measureEd(p, m, depth) {
+  let h = `<div class="meas"><div class="row"><div><label class="f">Calculation</label>${sel(p + '.func', depth ? FUNCS.filter(f => f[0] !== 'ratio') : FUNCS, m.func)}</div>`;
+  if (m.func !== 'ratio') h += `<div><label class="f">Column${m.func === 'count' ? ' (optional)' : ''}</label>${colInp(p + '.col', m.col, m.func === 'count' ? 'all rows' : 'column')}</div>`;
+  h += '</div>';
+  if (m.func === 'ratio') h += `<label class="f">A · numerator</label>${measureEd(p + '.num', m.num, 1)}<label class="f">B · denominator</label>${measureEd(p + '.den', m.den, 1)}`;
+  else h += filtersEd(p + '.filters', m.filters, 'Only rows where…');
+  return h + '</div>';
+}
+function filtersEd(p, list, label) {
+  let h = list.length ? `<label class="f">${label}</label>` : '';
+  list.forEach((f, i) => {
+    const noVal = f.op === 'is blank' || f.op === 'not blank';
+    h += `<div class="flt"><div class="c">${colInp(`${p}.${i}.col`, f.col)}</div><div class="o">${sel(`${p}.${i}.op`, OPS, f.op)}</div><div class="v">${noVal ? '' : inp(`${p}.${i}.val`, f.val, f.op.includes('in') && f.op !== 'contains' ? 'a, b, c' : 'value')}</div><button class="btn i s d" data-act="rm" data-p="${p}" data-i="${i}" aria-label="Remove filter">✕</button></div>`;
+  });
+  return h + `<div class="bar"><button class="btn s" data-act="push" data-p="${p}" data-tpl="filter">+ Filter</button></div>`;
+}
+
+/* ============ wildcards (mirrors Python fill) ============ */
+const WILD = /\{([^{}]+)\}/g;
+function knownWild(d) { return new Set([...BASE_WILD, ...d.loop.cols.map(c => c.col)].map(x => x.toLowerCase())); }
+function fillT(t, ctx, mark) {
+  if (!t) return '';
+  const low = {}; Object.keys(ctx).forEach(k => { low[k.toLowerCase()] = ctx[k]; });
+  const val = k => { k = k.trim(); return k in ctx ? String(ctx[k]) : (k.toLowerCase() in low ? String(low[k.toLowerCase()]) : null); };
+  const parts = [];
+  String(t).split(' · ').forEach(part => {
+    const names = [...part.matchAll(WILD)].map(m => m[1]);
+    const vals = names.map(val);
+    if (names.length && vals.every(v => v === '')) return;
+    parts.push(mark ? esc(part).replace(/\{([^{}]+)\}/g, (m0, k) => { const v = val(k); return v == null ? `<span class="unk">${m0}</span>` : esc(v); })
+                    : part.replace(WILD, (m0, k) => { const v = val(k); return v == null ? m0 : v; }));
+  });
+  return parts.join(' · ');
+}
+function unknownWild(d) {
+  const known = knownWild(d), bad = new Set();
+  const scan = t => [...String(t || '').matchAll(WILD)].forEach(m => { if (!known.has(m[1].trim().toLowerCase())) bad.add(m[1].trim()); });
+  const L = d.layout; [L.section_title, L.section_subtitle, L.chart_title, L.chart_subtitle, L.bench_total, L.bench_avg, d.output.png].forEach(scan);
+  d.charts.forEach(c => { scan(c.title); scan(c.subtitle); c.series.forEach(s => scan(s.label)); });
+  return [...bad];
+}
+function exampleCtx(d, chart) {
+  const cols = d.loop.cols.length ? d.loop.cols : [{ col: 'column', only: '' }];
+  const use = d.loop.mode === 'combo' && cols.length > 1 ? cols : cols.slice(0, 1);
+  const ex = use.map(c => (c.only.split(',').map(x => x.trim()).filter(Boolean)[0]) || ('Value ' + 'ABC'[cols.indexOf(c) % 3]));
+  const ctx = { column: use.map(c => c.col).join(' × '), value: ex.join(' × '), rows: '1,234', share: '25.0%', i: 1, n: 8, total_rows: '4,936', today: new Date().toISOString().slice(0, 10) };
+  use.forEach((c, k) => { ctx[c.col] = ex[k]; });
+  if (chart) {
+    const f = chart.series.find(s => s.focus) || chart.series[0];
+    ctx.chart = chart.name; ctx.x = chart.x;
+    ctx.measure = f ? fillT(f.label, ctx) : '';
+    const noBench = chart.benchmark === 'none' || chart.kind === 'stacked' || (chart.split && chart.kind !== 'combo' && chart.kind !== 'hbar');
+    const auto = f && f.measure.func !== 'ratio' && ['sum', 'count', 'nunique'].includes(f.measure.func) ? 'avg' : 'total';
+    const mode = chart.benchmark === 'auto' ? auto : chart.benchmark;
+    ctx.bench = noBench ? '' : fillT(mode === 'avg' ? d.layout.bench_avg : d.layout.bench_total, ctx);
+  }
+  return ctx;
+}
+
+/* ============ render ============ */
+function render() {
+  try { renderInner(); } catch (e) {
+    logErr('render', e);
+    $('#main').innerHTML = `<div class="card"><h2>Something went wrong</h2><p class="hint">Your data is safe. Export a backup, then reload the page.</p><div class="bar"><button class="btn p" data-act="export">Export backup</button><button class="btn" data-act="reload">Reload</button></div><p class="hint mono">${esc(e.message)}</p></div>`;
+  }
+}
+function renderInner() {
+  const d = cur();
+  $('#hdrSub').textContent = d.title;
+  document.body.classList.toggle('lite', state.settings.lite);
+  let h = storageOK ? '' : `<div class="banner"><b>Saving is blocked on this browser.</b> Your changes will be lost when you close the page. Use <b>Settings → Export backup</b> to keep them.</div>`;
+  if (tab === 'build') h += buildTab(d);
+  else if (tab === 'python') h += pythonTab(d);
+  else h += settingsTab();
+  const y = window.scrollY;
+  $('#main').innerHTML = h;
+  if (tab === 'build') window.scrollTo(0, y);
+}
+function chartSummary(c) {
+  const k = (KINDS.find(x => x[0] === c.kind) || [0, c.kind])[1].split(' (')[0].split(':')[0];
+  const ser = c.series.map(s => (s.focus ? '★' : '') + (s.label || '?')).join(', ');
+  const b = c.kind === 'stacked' || c.split ? 'no benchmark' : { auto: 'benchmark auto', avg: 'avg per value', total: 'total', none: 'no benchmark' }[c.benchmark];
+  return `${k} · x = ${c.x || '?'}${c.split ? ` split by ${c.split}` : ''} · ${ser} · ${b}`;
+}
+function buildTab(d) {
+  const L = d.loop, lay = d.layout, o = d.output;
+  let h = `<div class="card"><label class="f" style="margin-top:0">Loop project</label><select data-act-change="pick">${state.projects.map(x => `<option value="${esc(x.id)}"${x.id === d.id ? ' selected' : ''}>${esc(x.title)}</option>`).join('')}</select>
+  <div class="bar"><button class="btn s" data-act="proj-new">+ New</button><button class="btn s" data-act="proj-example">+ Example</button><button class="btn s" data-act="proj-dup">Duplicate</button><button class="btn s d" data-act="proj-del">Delete</button></div>
+  <label class="f">Project name</label>${kin('title', d.title)}
+  ${state.changes >= 15 ? `<p class="hint" style="margin:8px 0 0">${state.changes} changes since your last backup · <a href="#" data-act="export">Export now</a></p>` : ''}</div>`;
+  // 1 data
+  h += `<div class="card"><h2><span class="n">1</span>Data</h2>
+    <label class="f" style="margin-top:0">DataFrame variable in Jupyter (pandas)</label><input data-d="dfVar" value="${esc(d.dfVar)}" autocapitalize="off" spellcheck="false">
+    <label class="f">Columns (paste <span class="mono">df.columns</span>, a CSV header, or one per line)</label>
+    <textarea data-d="columnsText" placeholder="Index(['product', 'region', ...], dtype='object')" autocapitalize="off" spellcheck="false">${esc(d.columns.join('\n'))}</textarea>
+    <p class="hint">${d.columns.length ? `${d.columns.length} columns known.` : 'Paste your columns to tick them below and get suggestions.'}</p>
+    <div class="row"><div><label class="f">Filters for everything</label><div class="sm" style="font-size:13px;color:var(--muted)">${d.filters.filter(f => f.col).length ? esc(d.filters.filter(f => f.col).map(f => `${f.col} ${f.op} ${f.val}`.trim()).join(' & ')) : 'None — all rows are used'}</div></div><button class="btn s nar" data-act="filters-edit" style="flex:0 0 auto">Edit</button></div></div>`;
+  // 2 loop
+  const ticked = new Set(L.cols.map(c => c.col));
+  h += `<div class="card"><h2><span class="n">2</span>Loop over</h2>
+    <p class="hint">Tick one or more columns. Every value gets its own section with the whole chart set.</p>`;
+  if (d.columns.length) h += `<div class="colgrid">${d.columns.map(c => `<span class="chip${ticked.has(c) ? ' on' : ''}" data-act="loop-tick" data-c="${esc(c)}">${esc(c)}</span>`).join('')}</div>`;
+  h += `<div class="row" style="margin-top:8px"><div><input id="loopAdd" list="dl-cols" placeholder="or type a column name" autocapitalize="off" spellcheck="false" autocomplete="off"></div><button class="btn nar" data-act="loop-add" style="flex:0 0 auto">Add</button></div>${colList()}`;
+  if (L.cols.length) {
+    h += `<label class="f">Selected — optional: only these values (comma separated)</label>`;
+    L.cols.forEach((c, i) => { h += `<div class="loopcol"><span class="nm">${esc(c.col)}</span>${kin(`loop.cols.${i}.only`, c.only, 'all values')}<button class="btn i s d" data-act="loop-rm" data-i="${i}" aria-label="Remove ${esc(c.col)}">✕</button></div>`; });
+  }
+  if (L.cols.length > 1) h += `<label class="f">With several columns</label><div class="seg"><button data-act="loop-mode" data-v="each" class="${L.mode === 'each' ? 'on' : ''}">Each column separately</button><button data-act="loop-mode" data-v="combo" class="${L.mode === 'combo' ? 'on' : ''}">Combinations</button></div>
+    <p class="hint">${L.mode === 'each' ? `All ${esc(L.cols[0].col)} values, then all ${esc(L.cols[1].col)} values${L.cols.length > 2 ? ', …' : ''}.` : `Every ${L.cols.map(c => esc(c.col)).join(' × ')} combination that has rows — this can make many sections.`}</p>`;
+  h += `<div class="row"><div><label class="f">Order</label>${ksel('loop.sort', [['rows', 'Most rows first'], ['name', 'By name / number']], L.sort)}</div><div class="nar"><label class="f">Top N</label>${kin('loop.top_n', L.top_n || '', 'all', 'type="number" min="0" data-t="int"')}</div></div>
+    <div class="row"><div><label class="f">Skip values with fewer rows than</label>${kin('loop.min_rows', L.min_rows || '', '0', 'type="number" min="0" data-t="int"')}</div><div><label class="f">Max sections (safety)</label>${kin('loop.max_sections', L.max_sections, '50', 'type="number" min="1" data-t="int"')}</div></div>
+    ${kchk('loop.skip_blank', L.skip_blank, 'Skip blank values')}</div>`;
+  // 3 chart set
+  h += `<div class="card"><h2><span class="n">3</span>Chart set</h2><p class="hint">These charts are drawn for every value: the value in red, the benchmark in grey dashed.</p>`;
+  if (!d.charts.length) h += `<div class="empty">No charts yet.</div>`;
+  d.charts.forEach((c, i) => {
+    h += `<div class="blk${c.enabled ? '' : ' off'}"><div class="top"><span class="ty chart">${esc((KINDS.find(k => k[0] === c.kind) || [0, c.kind])[1].split(' ')[0])}</span><span class="nm">${esc(c.name)}</span></div>
+      <div class="sm">${esc(chartSummary(c))}</div>
+      <div class="bar" style="margin-top:0"><button class="btn s p" data-act="ch-edit" data-i="${i}">Edit</button><button class="btn i s" data-act="ch-mv" data-i="${i}" data-d="-1"${i === 0 ? ' disabled' : ''} aria-label="Move up">↑</button><button class="btn i s" data-act="ch-mv" data-i="${i}" data-d="1"${i === d.charts.length - 1 ? ' disabled' : ''} aria-label="Move down">↓</button><button class="btn s" data-act="ch-dup" data-i="${i}">Copy</button><button class="btn s" data-act="ch-toggle" data-i="${i}">${c.enabled ? 'Hide' : 'Show'}</button><button class="btn s d" data-act="ch-del" data-i="${i}">Delete</button></div></div>`;
+  });
+  h += `<div class="bar"><button class="btn" data-act="ch-add">+ Chart</button></div></div>`;
+  // 4 layout & titles
+  const per = lay.per_row, shown = d.charts.filter(c => c.enabled);
+  const ex = exampleCtx(d), exC = shown[0] ? exampleCtx(d, shown[0]) : ex;
+  const wild = [...BASE_WILD, ...L.cols.map(c => c.col)];
+  h += `<div class="card"><h2><span class="n">4</span>Layout & titles</h2>
+    <label class="f" style="margin-top:0">Charts per row</label><div class="seg">${[1, 2, 3, 4].map(n => `<button data-act="per-row" data-v="${n}" class="${per === n ? 'on' : ''}">${n}</button>`).join('')}</div>
+    <div class="grid-prev" style="grid-template-columns:repeat(${per},1fr)"><div class="sh">${esc(fillT(lay.section_title, ex))}</div>${shown.length ? shown.map(c => `<div>${esc(c.name)}</div>`).join('') : '<div>no charts</div>'}</div>
+    <label class="f">Wildcards — tap to insert into the last title box you touched</label>
+    <div class="wc">${wild.map(w => `<span class="chip" data-act="wild" data-w="${esc(w)}">{${esc(w)}}</span>`).join('')}</div>
+    <label class="f">Section title</label>${kin('layout.section_title', lay.section_title, '{column}: {value}', 'data-tpl="1"')}
+    <label class="f">Section subtitle</label>${kin('layout.section_subtitle', lay.section_subtitle, '{rows} rows · {share} of all', 'data-tpl="1"')}
+    <label class="f">Chart title (each chart can override)</label>${kin('layout.chart_title', lay.chart_title, '{chart}', 'data-tpl="1"')}
+    <label class="f">Chart subtitle</label>${kin('layout.chart_subtitle', lay.chart_subtitle, '{value} in red · grey dashed: {bench}', 'data-tpl="1"')}
+    <div class="row"><div><label class="f">Benchmark label: total</label>${kin('layout.bench_total', lay.bench_total, 'All', 'data-tpl="1"')}</div><div><label class="f">Benchmark label: average</label>${kin('layout.bench_avg', lay.bench_avg, 'Avg per {column}', 'data-tpl="1"')}</div></div>
+    <p class="hint">A part between “ · ” separators is hidden when its wildcard is empty (e.g. no benchmark on a stacked chart). Unknown wildcards are highlighted.</p>
+    <div class="prev" id="tplPrev">${previewHtml(d)}</div>
+    ${kchk('layout.contents', lay.contents, 'Add a contents page to the PDF')}</div>`;
+  // 5 output
+  h += `<div class="card"><h2><span class="n">5</span>Output</h2>
+    <div class="row"><div><label class="f" style="margin-top:0">Folder</label>${kin('output.folder', o.folder, 'loop_charts', 'autocapitalize="off"')}</div><div><label class="f" style="margin-top:0">PDF file</label>${kin('output.pdf', o.pdf, 'loop_charts.pdf', 'autocapitalize="off"')}</div></div>
+    <label class="f">PNG name per value (wildcards allowed)</label>${kin('output.png', o.png, '{column}_{value}', 'autocapitalize="off" data-tpl="1"')}
+    <p class="hint">Example: <span class="mono">${esc(o.folder)}/${esc(fillT(o.png, ex).replace(/[\\/:*?"<>|\s]+/g, '_'))}.png</span></p>
+    <div class="row"><div><label class="f">Sharpness</label>${ksel('output.dpi', [[110, '110 dpi · quick'], [150, '150 dpi · email (recommended)'], [200, '200 dpi'], [300, '300 dpi · print']], o.dpi)}</div><div><label class="f">Show in notebook</label>${ksel('output.show', [['first', 'First 3 sections'], ['all', 'All sections'], ['none', 'None (files only)']], o.show)}</div></div>
+    <label class="f">Highlight colour</label><div class="row"><input type="color" class="swatch" data-k="highlight" value="${esc(d.highlight)}"><input data-k="highlight" value="${esc(d.highlight)}" class="mono"><button class="btn s nar" data-act="hl-reset">Reset</button></div>
+    <p class="hint">Home Credit red #E53C41 by default; everything else stays grey.</p></div>`;
+  h += `<button class="btn p big" data-act="create">Create Python</button>`;
+  return h;
+}
+function previewHtml(d) {
+  const lay = d.layout, shown = d.charts.filter(c => c.enabled);
+  const ex = exampleCtx(d);
+  let h = `<div class="hint" style="margin:0 0 6px">Preview with example values</div><div class="pt">${fillT(lay.section_title, ex, true)}</div><div class="ps">${fillT(lay.section_subtitle, ex, true)}</div>`;
+  shown.slice(0, 2).forEach(c => {
+    const cx = exampleCtx(d, c);
+    h += `<div class="pc">${fillT(c.title || lay.chart_title, cx, true)}</div><div class="pcs">${fillT(c.subtitle || lay.chart_subtitle, cx, true)}</div>`;
+  });
+  return h;
+}
+
+/* ============ python generation ============ */
+function cleanMeasure(m) {
+  if (m.func === 'ratio') return { func: 'ratio', num: cleanMeasure(m.num), den: cleanMeasure(m.den) };
+  const o = { func: m.func, col: m.col.trim() };
+  const f = m.filters.filter(x => x.col.trim()).map(x => ({ col: x.col.trim(), op: x.op, val: x.val.trim() }));
+  if (f.length) o.filters = f;
+  return o;
+}
+const list = s => String(s || '').split(',').map(x => x.trim()).filter(Boolean);
+const numOrNull = v => (v === '' || v == null || !Number.isFinite(Number(v))) ? null : Number(v);
+function toConfig(d) {
+  const charts = d.charts.filter(c => c.enabled).map(c => {
+    const o = { name: c.name, kind: c.kind, height: c.height, x: c.x.trim(), x_sort: c.x_sort, labels: c.labels, benchmark: c.benchmark,
+      series: c.series.map(s => { const x = { label: s.label, measure: cleanMeasure(s.measure), fmt: s.fmt }; if (s.focus) x.focus = true; if (c.kind === 'combo' && s.axis === 'right') x.axis = 'right'; return x; }) };
+    if (c.title) o.title = c.title;
+    if (c.subtitle) o.subtitle = c.subtitle;
+    if (c.top_n) o.top_n = c.top_n;
+    if (c.kind === 'stacked' && c.split) { o.split = c.split.trim(); const fv = list(c.focus_values); if (fv.length) o.focus_values = fv; }
+    if (c.bar_highlight.mode !== 'none' && ['column', 'hbar', 'combo'].includes(c.kind)) {
+      o.bar_highlight = { mode: c.bar_highlight.mode };
+      if (c.bar_highlight.mode === 'values') o.bar_highlight.values = list(c.bar_highlight.values);
+      if (['above', 'below'].includes(c.bar_highlight.mode)) o.bar_highlight.threshold = numOrNull(c.bar_highlight.threshold) ?? 0;
+    }
+    if (c.y_fmt) o.y_fmt = c.y_fmt;
+    if (numOrNull(c.ref.value) != null && c.kind !== 'hbar') o.ref = { value: numOrNull(c.ref.value), label: c.ref.label };
+    return o;
+  });
+  const L = d.loop;
+  return { style: { highlight: d.highlight },
+    filters: d.filters.filter(x => x.col.trim()).map(x => ({ col: x.col.trim(), op: x.op, val: x.val.trim() })),
+    loop: { columns: L.cols.map(c => { const x = { col: c.col }; const only = list(c.only); if (only.length) x.only = only; return x; }),
+      mode: L.cols.length > 1 ? L.mode : 'each', skip_blank: L.skip_blank, sort: L.sort, top_n: L.top_n, min_rows: L.min_rows, max_sections: L.max_sections },
+    layout: { per_row: d.layout.per_row, section_title: d.layout.section_title, section_subtitle: d.layout.section_subtitle,
+      chart_title: d.layout.chart_title, chart_subtitle: d.layout.chart_subtitle, bench_labels: { total: d.layout.bench_total, avg: d.layout.bench_avg },
+      contents: d.layout.contents, contents_title: d.layout.contents_title },
+    output: { folder: d.output.folder, pdf: d.output.pdf, png: d.output.png, dpi: d.output.dpi, show: d.output.show },
+    charts };
+}
+function validate(d) {
+  const E = [], W = [], known = new Set(d.columns);
+  const chkCol = (c, where) => { if (c && known.size && !known.has(c.trim())) W.push(`${where}: column “${c}” is not in your column list.`); };
+  const chkM = (m, where) => {
+    if (m.func === 'ratio') { chkM(m.num, where + ' (A)'); chkM(m.den, where + ' (B)'); return; }
+    if (m.func !== 'count' && !m.col.trim()) E.push(`${where}: pick a column for “${(FUNCS.find(f => f[0] === m.func) || [0, m.func])[1]}”.`);
+    chkCol(m.col, where); m.filters.forEach(f => { if (f.col) { chkCol(f.col, where); if (!['is blank', 'not blank'].includes(f.op) && f.val === '') W.push(`${where}: filter on “${f.col}” has no value.`); } });
+  };
+  if (!d.loop.cols.length) E.push('Pick at least one column to loop over (step 2).');
+  d.loop.cols.forEach(c => chkCol(c.col, 'Loop'));
+  d.filters.forEach(f => chkCol(f.col, 'Filters for everything'));
+  const shown = d.charts.filter(c => c.enabled);
+  if (!shown.length) E.push('Add (or show) at least one chart in the chart set (step 3).');
+  shown.forEach((c, i) => {
+    const w = `Chart “${c.name}”`;
+    if (!c.x.trim()) E.push(`${w}: choose the x-axis column.`); chkCol(c.x, w);
+    if (!c.series.length) E.push(`${w}: add a measure.`);
+    c.series.forEach(s => chkM(s.measure, `${w} › ${s.label || 'measure'}`));
+    if (c.kind === 'stacked' && !c.split.trim()) E.push(`${w}: a stacked chart needs a “split by” column.`);
+    if (c.kind === 'stacked') chkCol(c.split, w);
+    if (c.kind === 'combo' && c.series.length < 2) W.push(`${w}: a combo chart needs two measures (bars + line).`);
+    if (d.loop.cols.some(l => l.col === c.x.trim())) W.push(`${w}: the x axis is also a loop column, so each section shows a single x value.`);
+  });
+  const unk = unknownWild(d);
+  if (unk.length) W.push(`Unknown wildcard${unk.length > 1 ? 's' : ''}: ${unk.map(u => '{' + u + '}').join(', ')} — they will be printed as typed.`);
+  if (!/\{value\}|\{[^{}]+\}/.test(d.output.png)) W.push('The PNG name has no wildcard, so files get numbered suffixes. Add {value}.');
+  if (d.loop.mode === 'combo' && d.loop.cols.length > 2) W.push('Combinations of 3+ columns can create many sections; “Max sections” stops at ' + d.loop.max_sections + '.');
+  return { E, W };
+}
+function pyCode(d) {
+  const cfg = JSON.stringify(toConfig(d), null, 1).replace(/'/g, '\\u0027');
+  const stamp = new Date().toISOString().slice(0, 16).replace('T', ' ');
+  return `# =====================================================================
+# ${d.title.replace(/[\r\n]/g, ' ')} — chart loop
+# Generated by Chart Loop Builder · ${stamp}
+# Run in Jupyter AFTER your pandas DataFrame \`${d.dfVar}\` is loaded.
+# Saves: one PNG per value + ${d.output.pdf} in the folder "${d.output.folder}"
+# Needs: pandas, matplotlib
+# =====================================================================
+import json
+import builtins as _bi
+
+# ---------------------------------------------------------------------
+# Chart engine (pandas + matplotlib).
+# It runs in its own clean namespace, so names in your notebook cannot
+# break it, e.g. \`from pyspark.sql.functions import *\` replaces Python's
+# max/min/sum/round/abs and would otherwise cause
+# "not a string or column ... use lit, array, struct or create_map".
+# ---------------------------------------------------------------------
+_CLB_ENGINE = r'''
+${PYLIB}
+'''
+_clb = {"__builtins__": _bi, "__name__": "chart_loop_engine"}
+_bi.exec(_bi.compile(_CLB_ENGINE, "chart_loop_engine", "exec"), _clb)
+build_loop = _clb["build_loop"]
+
+CONFIG = json.loads(r'''${cfg}''')
+
+results = build_loop(${d.dfVar}, CONFIG)
+`;
+}
+function pythonTab(d) {
+  const { E, W } = validate(d);
+  let h = `<div class="card"><h2>Python for “${esc(d.title)}”</h2>`;
+  if (E.length) h += E.map(x => `<div class="warn e">✕ ${esc(x)}</div>`).join('');
+  if (W.length) h += W.map(x => `<div class="warn">! ${esc(x)}</div>`).join('');
+  if (!E.length && !W.length) h += `<div class="ok">✓ Ready. Paste the code into a Jupyter cell after <span class="mono">${esc(d.dfVar)}</span> is loaded.</div>`;
+  if (E.length) h += `<p class="hint">You can still copy the code; a chart with a problem shows a message in the image instead of stopping the run.</p>`;
+  h += `<div class="bar"><button class="btn p" data-act="copy">Copy code</button><button class="btn" data-act="dl-py">Download .py</button><button class="btn" data-act="share-py">Share</button></div>
+  <pre class="code" id="code">${esc(pyCode(d))}</pre>
+  <div class="tip"><b>How to use:</b> load your data into <span class="mono">${esc(d.dfVar)}</span>, paste this into the next cell and run it. It saves one PNG per value and <span class="mono">${esc(d.output.pdf)}</span> into <span class="mono">${esc(d.output.folder)}/</span>, and returns a list of what it drew in <span class="mono">results</span>.</div></div>`;
+  return h;
+}
+
+/* ============ settings ============ */
+function settingsTab() {
+  const s = state.settings;
+  return `<div class="card"><h2>Theme</h2><p class="hint">Random on every open, or lock one. Now: <b>${theme}</b> · ${phase}.</p>
+    <div class="chips">${[['', 'Random'], ...THEMES.map(t => [t, t[0].toUpperCase() + t.slice(1)])].map(([k, l]) => `<span class="chip${s.theme === k ? ' on' : ''}" data-act="theme" data-v="${k}">${l}</span>`).join('')}</div>
+    <label class="check"><input type="checkbox" id="liteBox"${s.lite ? ' checked' : ''}> Lite mode (no animation)</label></div>
+  <div class="card"><h2>Backup</h2><p class="hint">${state.projects.length} project${state.projects.length > 1 ? 's' : ''} · ${state.changes} change${state.changes === 1 ? '' : 's'} since the last backup${state.lastBackup ? ` (${new Date(state.lastBackup).toLocaleString()})` : ''}.</p>
+    <div class="bar"><button class="btn p" data-act="export">Export backup</button><button class="btn" data-act="share">Share backup</button><button class="btn" data-act="import">Import…</button></div></div>
+  <div class="card"><h2>Diagnostics</h2><p class="hint">${diagLog.length ? diagLog.length + ' entries' : 'No errors logged.'}</p>
+    <div class="bar"><button class="btn s" data-act="diag-copy">Copy report</button><button class="btn s" data-act="diag-clear">Clear</button></div></div>
+  <div class="card"><h2>Erase</h2><p class="hint">Deletes every loop project on this phone. Export first.</p><button class="btn d" data-act="erase">Erase all data</button></div>
+  <p class="hint" style="text-align:center">Chart Loop Builder · works offline · data stays on this phone</p>`;
+}
+
+/* ============ sheet editors ============ */
+function getAt(o, p) { return p.split('.').reduce((a, k) => a == null ? a : a[k], o); }
+function setAt(o, p, v) { const ks = p.split('.'), last = ks.pop(); const t = ks.reduce((a, k) => a[k], o); t[last] = v; }
+function editChart(i, draft) {
+  EDIT = { kind: 'chart', i, draft: normChart(clone(draft || cur().charts[i])) };
+  openSheet(i < 0 ? 'New chart' : 'Edit chart', editorBody(), `<button class="btn" data-act="sheet-close">Cancel</button><button class="btn p" data-act="ed-save">Save chart</button>`);
+}
+function editFilters() {
+  EDIT = { kind: 'filters', draft: { filters: clone(cur().filters) } };
+  openSheet('Filters for everything', editorBody(), `<button class="btn" data-act="sheet-close">Cancel</button><button class="btn p" data-act="ed-save">Save filters</button>`);
+}
+function rerenderEditor() {
+  const sb = $('#shBody'), y = sb.scrollTop;
+  if (EDIT.kind === 'chart') EDIT.draft = normChart(EDIT.draft); else EDIT.draft = { filters: arr(EDIT.draft.filters, 20).map(normFilter) };
+  sb.innerHTML = editorBody(); sb.scrollTop = y;
+}
+function editorBody() {
+  let h = colList();
+  if (EDIT.kind === 'filters') {
+    return h + `<p class="hint">These filters apply before the loop, to every section, chart and benchmark (e.g. only one month).</p>${filtersEd('filters', EDIT.draft.filters, 'Only rows where…')}`;
+  }
+  const b = EDIT.draft, k = b.kind, bars = ['column', 'hbar', 'combo'].includes(k);
+  const tips = { line: 'The focus measure is this value (red); the benchmark is grey dashed. End labels replace the legend.', area: 'Keep it to one measure; the benchmark sits on top as a grey dashed line.',
+    column: 'Bars show this value in red; the benchmark is a grey dashed line. Use “highlight bars” to colour only some bars.', stacked: 'Split by a category (e.g. status) and list the focus value (e.g. Denied) to colour it red. Stacked charts have no benchmark.',
+    hbar: 'Ranked categories for this value in red; grey ticks mark the benchmark.', combo: 'Bars = volume in grey; the rate line on the right axis = this value in red, with the benchmark rate in grey dashed.' };
+  h += `<label class="f">Chart name (the {chart} wildcard)</label>${inp('name', b.name, 'e.g. Approved applications')}
+    <label class="f">Chart type</label>${sel('kind', KINDS, k)}
+    <div class="tip"><b>SWD:</b> ${tips[k]}</div>
+    <div class="row"><div><label class="f">${k === 'hbar' ? 'Category column' : 'X axis column'}</label>${colInp('x', b.x, 'e.g. day_decision')}</div><div class="nar"><label class="f">Height</label>${sel('height', [['S', 'S'], ['M', 'M'], ['L', 'L']], b.height, false)}</div></div>
+    <div class="row"><div><label class="f">Order</label>${sel('x_sort', [['asc', 'Ascending'], ['desc', 'Descending'], ['value', 'By value (largest first)'], ['none', 'As in data']], b.x_sort, false)}</div><div class="nar"><label class="f">Top N</label>${inp('top_n', b.top_n || '', 'all', 'type="number" min="0" data-t="int"')}</div></div>`;
+  h += `<label class="f" style="margin-top:14px">Measures</label><p class="hint">Labels can use wildcards, e.g. <span class="mono">{value}</span> → BNPL.</p>`;
+  b.series.forEach((s, i) => {
+    h += `<div class="sub-card"><div class="hd"><span>${s.focus ? '★ ' : ''}${esc(s.label || 'Measure ' + (i + 1))}</span>${ctl('series', i, b.series.length)}</div>
+      <label class="f">Label</label>${inp(`series.${i}.label`, s.label, '{value}')}
+      ${measureEd(`series.${i}.measure`, s.measure, 0)}
+      <div class="row"><div><label class="f">Format</label>${sel(`series.${i}.fmt`, FMTS, s.fmt, false)}</div>${k === 'combo' ? `<div><label class="f">Draw as</label>${sel(`series.${i}.axis`, [['left', 'Bars (left axis)'], ['right', 'Line (right axis)']], s.axis, false)}</div>` : ''}</div>
+      ${chk(`series.${i}.focus`, s.focus, 'Focus — red, and gets the benchmark', true)}</div>`;
+  });
+  h += `<div class="bar"><button class="btn" data-act="push" data-p="series" data-tpl="series">+ Measure</button></div>`;
+  if (k === 'stacked') h += `<label class="f" style="margin-top:14px">Split by column</label>${colInp('split', b.split, 'e.g. transaction_status')}
+      <label class="f">Focus value(s) to colour red</label>${inp('focus_values', b.focus_values, 'e.g. Denied')}`;
+  else h += `<label class="f" style="margin-top:14px">Grey benchmark</label>${sel('benchmark', BENCH, b.benchmark, false)}`;
+  if (bars) {
+    h += `<label class="f" style="margin-top:10px">Highlight bars</label>${sel('bar_highlight.mode', BHL, b.bar_highlight.mode)}`;
+    if (b.bar_highlight.mode === 'values') h += `<label class="f">X values (comma separated)</label>${inp('bar_highlight.values', b.bar_highlight.values, 'e.g. 20261024')}`;
+    if (['above', 'below'].includes(b.bar_highlight.mode)) h += `<label class="f">Threshold</label>${inp('bar_highlight.threshold', b.bar_highlight.threshold, 'e.g. 20', 'type="number" data-t="num"')}`;
+  }
+  h += `<div class="row"><div><label class="f">Data labels</label>${sel('labels', LABELS, b.labels, false)}</div>${k !== 'hbar' ? `<div><label class="f">Y axis format</label>${sel('y_fmt', [['', 'From first measure'], ...FMTS], b.y_fmt, false)}</div>` : ''}</div>`;
+  if (k !== 'hbar') h += `<div class="row"><div><label class="f">Target line</label>${inp('ref.value', b.ref.value, 'value', 'type="number" data-t="num"')}</div><div><label class="f">Its label</label>${inp('ref.label', b.ref.label, 'e.g. Target 80%')}</div></div>`;
+  h += `<label class="f" style="margin-top:14px">Title for this chart only (optional)</label>${inp('title', b.title, cur().layout.chart_title)}
+    <label class="f">Subtitle for this chart only (optional)</label>${inp('subtitle', b.subtitle, cur().layout.chart_subtitle)}
+    <p class="hint">Leave empty to use the titles from step 4. Percent targets are fractions: 0.8 = 80%.</p>`;
+  return h;
+}
+
+/* ============ import / export ============ */
+function stampName() { const n = new Date(), p = v => String(v).padStart(2, '0'); return `${n.getFullYear()}${p(n.getMonth() + 1)}${p(n.getDate())}-${p(n.getHours())}${p(n.getMinutes())}`; }
+function backupText() { return JSON.stringify({ app: 'chart-loop-builder', v: 1, exported: new Date().toISOString(), data: { projects: state.projects, settings: state.settings } }, null, 1); }
+function download(name, text, type) {
+  try { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000); return true; }
+  catch (e) { logErr('download', e); return false; }
+}
+function showText(title, text) { openSheet(title, `<p class="hint">Downloading isn’t available here. Select all and copy:</p><textarea style="min-height:50vh" readonly>${esc(text)}</textarea>`, `<button class="btn p" data-act="sheet-close">Done</button>`); }
+function markBackedUp() { state.changes = 0; state.lastBackup = Date.now(); save(); state.changes = 0; render(); }
+function doExport() { const t = backupText(); if (download(`chart-loop-backup-${stampName()}.json`, t, 'application/json')) { toast('Backup saved'); markBackedUp(); } else showText('Backup', t); }
+async function shareFile(name, text, type) {
+  try { const f = new File([text], name, { type }); if (navigator.canShare && navigator.canShare({ files: [f] })) { await navigator.share({ files: [f], title: name }); return true; } }
+  catch (e) { if (e && e.name === 'AbortError') return true; logErr('share', e); }
+  return false;
+}
+let pendingImport = null;
+function readImport(text) {
+  let o; try { o = JSON.parse(text); } catch (_) { toast('That file is not valid JSON'); return; }
+  if (!o || o.app !== 'chart-loop-builder' || !o.data) { toast('That file is not a Chart Loop Builder backup'); return; }
+  const inc = normState({ projects: o.data.projects, settings: o.data.settings });
+  if (!inc.projects.length) { toast('The backup has no projects'); return; }
+  pendingImport = inc;
+  const ids = new Set(state.projects.map(d => d.id)), fresh = inc.projects.filter(d => !ids.has(d.id)).length;
+  openSheet('Import backup', `<p>The file has <b>${inc.projects.length}</b> project${inc.projects.length > 1 ? 's' : ''}, exported ${esc(String(o.exported || '').slice(0, 16).replace('T', ' '))}.</p>
+    <p class="hint"><b>Merge</b> adds the ${fresh} you don’t have yet and keeps your current ones. <b>Replace</b> swaps everything on this phone for the backup.</p>`,
+    `<button class="btn" data-act="imp-merge">Merge (+${fresh})</button><button class="btn d" data-act="imp-replace">Replace all</button>`);
+}
+
+/* ============ events ============ */
+const armed = {};
+function arm(key, btn, label) { if (armed[key] && Date.now() - armed[key] < 3000) { delete armed[key]; return true; } armed[key] = Date.now(); btn.classList.add('arm'); btn.textContent = label; setTimeout(() => { if (btn.isConnected) render(); delete armed[key]; }, 3000); return false; }
+function parseColumns(t) {
+  t = String(t || '');
+  t = t.replace(/,\s*(dtype|name|length)\s*=\s*('[^']*'|"[^"]*"|\w+)/g, '');
+  let cols;
+  if (/Index\(|\[/.test(t)) cols = [...t.matchAll(/'([^']*)'|"([^"]*)"/g)].map(m => m[1] ?? m[2]);
+  else cols = t.split(/[\n,\t;|]+/).map(s => s.trim().replace(/^["']|["']$/g, ''));
+  return [...new Set(cols.map(s => s.trim()).filter(Boolean))].slice(0, 500);
+}
+function insertWild(w) {
+  const el = lastTpl && lastTpl.isConnected ? lastTpl : null;
+  if (!el) { toast('Tap a title box first'); return; }
+  const s = el.selectionStart ?? el.value.length, e = el.selectionEnd ?? el.value.length, ins = `{${w}}`;
+  el.value = el.value.slice(0, s) + ins + el.value.slice(e);
+  el.focus(); try { el.setSelectionRange(s + ins.length, s + ins.length); } catch (_) {}
+  el.dispatchEvent(new Event('input', { bubbles: true }));
+}
+
+document.addEventListener('focusin', e => { if (e.target.dataset && e.target.dataset.tpl) lastTpl = e.target; });
+document.addEventListener('mousedown', e => { if (e.target.closest('[data-act=wild]')) e.preventDefault(); });
+document.addEventListener('click', async e => {
+  const t = e.target.closest('[data-act]'); if (!t || t.disabled) return;
+  const a = t.dataset.act, d = cur();
+  if (t.tagName === 'A') e.preventDefault();
+  try {
+    switch (a) {
+      case 'sheet-close': closeSheet(); break;
+      case 'reload': location.reload(); break;
+      case 'proj-new': { const n = newProj('Loop ' + (state.projects.length + 1)); n.columns = d.columns.slice(); n.dfVar = d.dfVar; state.projects.push(n); state.current = n.id; save(); render(); toast('New loop project'); break; }
+      case 'proj-example': { const n = exampleProj(); n.title += ' (example)'; state.projects.push(n); state.current = n.id; save(); render(); break; }
+      case 'proj-dup': { const n = normProj(clone(d)); n.id = uid(); n.title = d.title + ' (copy)'; n.charts.forEach(c => c.id = uid()); state.projects.push(n); state.current = n.id; save(); render(); toast('Duplicated'); break; }
+      case 'proj-del': if (arm('pd', t, 'Tap again to delete')) { state.projects = state.projects.filter(x => x.id !== d.id); if (!state.projects.length) state.projects.push(newProj()); state.current = state.projects[0].id; save(); render(); toast('Deleted'); } break;
+      case 'filters-edit': editFilters(); break;
+      case 'loop-tick': { const c = t.dataset.c, k = d.loop.cols.findIndex(x => x.col === c); if (k >= 0) d.loop.cols.splice(k, 1); else { if (d.loop.cols.length >= 6) { toast('Up to 6 loop columns'); break; } d.loop.cols.push({ id: uid(), col: c, only: '' }); } touch(); render(); break; }
+      case 'loop-add': { const v = ($('#loopAdd').value || '').trim(); if (!v) { toast('Type a column name'); break; } if (d.loop.cols.some(x => x.col === v)) { toast('Already selected'); break; } if (d.loop.cols.length >= 6) { toast('Up to 6 loop columns'); break; } d.loop.cols.push({ id: uid(), col: v.slice(0, 120), only: '' }); touch(); render(); break; }
+      case 'loop-rm': d.loop.cols.splice(+t.dataset.i, 1); touch(); render(); break;
+      case 'loop-mode': d.loop.mode = t.dataset.v; touch(); render(); break;
+      case 'per-row': d.layout.per_row = +t.dataset.v; touch(); render(); break;
+      case 'wild': insertWild(t.dataset.w); break;
+      case 'ch-add': editChart(-1, newChart(d.charts.length + 1)); break;
+      case 'ch-edit': editChart(+t.dataset.i); break;
+      case 'ch-mv': { const i = +t.dataset.i, j = i + +t.dataset.d; if (j < 0 || j >= d.charts.length) break; [d.charts[i], d.charts[j]] = [d.charts[j], d.charts[i]]; touch(); render(); break; }
+      case 'ch-dup': { const i = +t.dataset.i, c = normChart(clone(d.charts[i])); c.id = uid(); c.name += ' (copy)'; d.charts.splice(i + 1, 0, c); touch(); render(); break; }
+      case 'ch-toggle': { const c = d.charts[+t.dataset.i]; c.enabled = !c.enabled; touch(); render(); break; }
+      case 'ch-del': if (arm('cd' + t.dataset.i, t, 'Tap again')) { d.charts.splice(+t.dataset.i, 1); touch(); render(); } break;
+      case 'ed-save': {
+        if (!EDIT) break;
+        if (EDIT.kind === 'chart') { const c = normChart(EDIT.draft); if (EDIT.i < 0) d.charts.push(c); else d.charts[EDIT.i] = c; }
+        else d.filters = arr(EDIT.draft.filters, 20).map(normFilter);
+        touch(); closeSheet(); render(); toast('Saved'); break;
+      }
+      case 'push': { getAt(EDIT.draft, t.dataset.p).push(T[t.dataset.tpl]()); rerenderEditor(); break; }
+      case 'rm': { getAt(EDIT.draft, t.dataset.p).splice(+t.dataset.i, 1); rerenderEditor(); break; }
+      case 'mv': { const L = getAt(EDIT.draft, t.dataset.p), i = +t.dataset.i, j = i + +t.dataset.d; if (j >= 0 && j < L.length) { [L[i], L[j]] = [L[j], L[i]]; rerenderEditor(); } break; }
+      case 'hl-reset': d.highlight = '#E53C41'; touch(); render(); break;
+      case 'create': setTab('python'); break;
+      case 'copy': { const code = pyCode(d); let ok = false; try { await navigator.clipboard.writeText(code); ok = true; } catch (_) { const ta = document.createElement('textarea'); ta.value = code; document.body.appendChild(ta); ta.select(); try { ok = document.execCommand('copy'); } catch (__) {} ta.remove(); } toast(ok ? 'Code copied' : 'Copy failed — use Download'); break; }
+      case 'dl-py': { const name = (d.title.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '') || 'chart_loop') + '.py'; if (!download(name, pyCode(d), 'text/x-python')) showText(name, pyCode(d)); else toast('Saved ' + name); break; }
+      case 'share-py': { const name = (d.title.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '') || 'chart_loop') + '.py'; if (!(await shareFile(name, pyCode(d), 'text/plain'))) { if (!download(name, pyCode(d), 'text/x-python')) showText(name, pyCode(d)); } break; }
+      case 'theme': state.settings.theme = t.dataset.v; save(); pickTheme(); render(); break;
+      case 'export': doExport(); break;
+      case 'share': { const t2 = backupText(); if (await shareFile(`chart-loop-backup-${stampName()}.json`, t2, 'application/json')) markBackedUp(); else doExport(); break; }
+      case 'import': $('#fileIn').value = ''; $('#fileIn').click(); break;
+      case 'imp-merge': { if (!pendingImport) break; const ids = new Set(state.projects.map(x => x.id)); let n = 0; pendingImport.projects.forEach(x => { if (!ids.has(x.id)) { state.projects.push(x); n++; } }); pendingImport = null; save(true); closeSheet(); render(); toast(`Merged: ${n} added`); break; }
+      case 'imp-replace': { if (!pendingImport) break; if (!arm('ir', t, 'Tap again to replace')) break; state.projects = pendingImport.projects; state.settings = pendingImport.settings; state.current = state.projects[0].id; pendingImport = null; save(true); closeSheet(); pickTheme(); render(); toast('Replaced'); break; }
+      case 'diag-copy': { const r = `Chart Loop Builder diagnostics\n${navigator.userAgent}\n${diagLog.join('\n') || 'no errors'}`; try { await navigator.clipboard.writeText(r); toast('Report copied'); } catch (_) { showText('Diagnostics', r); } break; }
+      case 'diag-clear': diagLog.length = 0; try { localStorage.removeItem(DIAG); } catch (_) {} render(); break;
+      case 'erase': if (arm('er', t, 'Tap again to erase everything')) { try { localStorage.removeItem(KEY); } catch (_) {} state = normState(null); const x = exampleProj(); state.projects.push(x); state.current = x.id; save(true); render(); toast('Erased'); } break;
+    }
+  } catch (err) { logErr('click:' + a, err); toast('Something went wrong — see Settings › Diagnostics'); }
+});
+
+function onField(e) {
+  const el = e.target;
+  if (el.id === 'liteBox') { if (e.type === 'change') { state.settings.lite = el.checked; save(); render(); } return; }
+  if (el.dataset.b != null && EDIT) {
+    let v = el.dataset.t === 'bool' ? el.checked : el.value;
+    if (el.dataset.t === 'int') v = v === '' ? 0 : Math.max(0, Math.floor(Number(v)) || 0);
+    setAt(EDIT.draft, el.dataset.b, v);
+    if (el.dataset.b.endsWith('.func') && v === 'ratio') { const p = el.dataset.b.slice(0, -5), m = getAt(EDIT.draft, p); if (!m.num) { m.num = { func: 'count', col: '', filters: [] }; m.den = { func: 'count', col: '', filters: [] }; } }
+    if (el.dataset.rr != null && e.type === 'change') rerenderEditor();
+    return;
+  }
+  if (el.dataset.k != null) {
+    const d = cur(), k = el.dataset.k;
+    let v = el.dataset.t === 'bool' ? el.checked : el.value;
+    if (el.dataset.t === 'int') v = v === '' ? 0 : Math.max(0, Math.floor(Number(v)) || 0);
+    if (k === 'highlight') { if (!/^#[0-9a-fA-F]{6}$/.test(v)) return; d.highlight = v; touch(); if (e.type === 'change') render(); return; }
+    if (k === 'output.dpi') v = Number(v);
+    setAt(d, k, v);
+    if (k.startsWith('output.') && e.type === 'change') { d.output = normOutput(d.output); touch(); render(); return; }
+    if (k.startsWith('loop.') && e.type === 'change') { d.loop = normLoop(d.loop); touch(); render(); return; }
+    if (k === 'title') $('#hdrSub').textContent = v || 'Loop';
+    if (k.startsWith('layout.')) { const p = $('#tplPrev'); if (p) p.innerHTML = previewHtml(d); }
+    touch();
+    if (e.type === 'change' && el.type === 'checkbox') render();
+    return;
+  }
+  if (el.dataset.d != null) {
+    const d = cur(), k = el.dataset.d;
+    if (k === 'columnsText') { if (e.type !== 'change') return; d.columns = parseColumns(el.value); touch(); render(); toast(`${d.columns.length} columns`); return; }
+    if (k === 'dfVar') { if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(el.value)) { if (e.type === 'change') toast('Use a valid Python variable name'); return; } d.dfVar = el.value; touch(); }
+    return;
+  }
+  if (el.dataset.actChange === 'pick' && e.type === 'change') { state.current = el.value; save(); render(); }
+}
+document.addEventListener('input', onField);
+document.addEventListener('change', onField);
+document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.id === 'loopAdd') { e.preventDefault(); const b = document.querySelector('[data-act=loop-add]'); if (b) b.click(); } });
+$('#fileIn').addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; if (f.size > 5e6) { toast('File too large'); return; } f.text().then(readImport).catch(err => { logErr('import', err); toast('Could not read the file'); }); });
+$('#sheetBg').addEventListener('click', () => closeSheet());
+document.querySelectorAll('#tabs button').forEach(b => b.addEventListener('click', () => { if (sheetOpen) closeSheet(); setTab(b.dataset.tab); }));
+
+/* ============ lifecycle ============ */
+function markVis(v) { try { localStorage.setItem(VIS, JSON.stringify({ vis: v, t: Date.now() })); } catch (_) {} }
+document.addEventListener('visibilitychange', () => { markVis(document.hidden ? 0 : 1); if (!document.hidden && phaseNow() !== phase) { phase = phaseNow(); drawScene(); } });
+window.addEventListener('pagehide', () => { markVis(0); try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (_) {} });
+
+(function init() {
+  load();
+  try { const v = JSON.parse(localStorage.getItem(VIS) || 'null'); if (v && v.vis === 1 && Date.now() - v.t < 6 * 3600e3 && !state.settings.lite) { state.settings.lite = true; save(true); setTimeout(() => toast('Lite mode turned on after an unexpected close'), 600); } } catch (_) {}
+  markVis(1);
+  if (!EMBED) { try { history.replaceState({ clb: 'base' }, ''); } catch (_) {} pushGuard(); }
+  pickTheme(); render();
+})();
+
+</script>
+</body>
+</html>
