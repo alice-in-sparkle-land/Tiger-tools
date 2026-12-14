@@ -19,6 +19,16 @@
 - **Peer leave-one-out** uses group totals and the top two merchants per group, instead of joining every merchant pair.
 - **`robust()`** computes all four fields' counts and percentiles in one aggregation, then the MADs in a second one. Both come back with `.first()` and are added with `F.lit`, so the plan doesn't grow per field.
 
+## Backtest notebook (V3.0.1)
+
+`merchant_fraud_backtest.ipynb` is a separate notebook, kept next to the daily workbench. It has the same engine and the same detection formulas, plus:
+
+- **`as_of_date`** on every output table.
+- **Section 7, historical snapshot runner:** `run_backtest(source_provider, first, last, coverage_start, coverage_end, output_root, source_version, step=7, save_loans=False)` runs one as-of date at a time (weekly by default) and writes Parquet to `<output_root>/<MODEL_VERSION>/<config hash>/<source hash>/merchant_only|with_loans/as_of_date=YYYY-MM-DD/`. It writes `merchant` (with `priority`) and `portfolio`, plus `loans` only with `save_loans=True` (sensitive IDs, so approved restricted storage only). A `complete` marker is written last, and dates that already have it are skipped, so a stopped run can be resumed. Use a new root when the source or config changes.
+- **Set up:** in the last code cell of section 7, set `COVERAGE_START` / `COVERAGE_END` (verified source coverage), the HDFS output root and a source version, then `RUN_BACKTEST=True`. The default provider `lambda start, end: df` is only valid when loan attributes never change after the fact. Otherwise, pass a point-in-time source.
+- **Section 8, outcome evaluation (FPD1/7/30):** a description only. It isn't built, because no FPD schema was supplied.
+- **Status:** not run on Spark.
+
 ## History
 
 **14 Dec 2026: V2 replaced by V3.0.** The user uploaded `merchant_fraud_workbench_v3_spark_only.ipynb`.
@@ -47,3 +57,10 @@
 - **Question:** "1. Replace it and fix the bare `max`/`min` calls (recommended) … 2. Replace it exactly as uploaded".
 - **Answer:** "Ok" (1).
 - **What was done:** the uploaded notebook replaced the previous one. The only code change is the `builtins` copies (`_max`, `_min`) at the top of the configuration cell, used in the config assert, `snapshot()`, `robust()` and `_run_engine`. The upload has its own `robust()` fix, which replaces the one above. Not run on Spark (the user asked not to test). Only a syntax check and the star-import scan were done.
+
+**14 Dec 2026: backtest notebook added separately.** The user uploaded `merchant_fraud_workbench_v3_yarn_backtest.ipynb`.
+
+- **User's words:** "Push this, separately".
+- **Question:** "1. Separate file next to the current one, as `python/fraud_radar/merchant_fraud_backtest.ipynb` (recommended) … 2. Replace the current notebook, in its own commit". Also: fix the bare `max`/`min` calls, no testing.
+- **Answer:** "Ok" (1, with the fix).
+- **What was done:** added as `merchant_fraud_backtest.ipynb`. The only code change is the `builtins` copies (`_max`, `_min`), used in the config assert, `snapshot()`, `robust()`, `_run_engine` and `required_days()`. The daily workbench is unchanged. Not run on Spark. Only a syntax check and the star-import scan were done.
