@@ -1,17 +1,23 @@
-# Merchant fraud early warning (V3.0)
+# Merchant fraud early warning (V3.0, YARN optimized edition)
 
 `merchant_fraud_workbench.ipynb` ranks shops for investigation from joint signals (cash loan + liquid product such as iPhone 17/18), rolling repeat and cross-shop borrowing, associated exposure, unknown cash coverage, peer fallback, volume and robust diagnostics. It builds a daily investigation queue. It prioritises investigations. It is not a fraud classifier, it blocks nothing automatically, and it does not confirm fraud.
 
 - **Runs in:** the server notebook, on an existing Spark DataFrame `df` (one row per loan). Spark only: no pandas, external services or UDFs.
 - **Set up:** the first code cell sets `AS_OF`, `COLS` (your column names), `PEER_LEVELS`, `MODELS` or `LIQUID_COL`, window lengths and thresholds. Only the 200M exposure rule (`EXPOSURE_LIMIT`) is agreed; the other thresholds are illustrative.
 - **Run order:** configuration → functions (sections 1–4) → synthetic checks (section 5, set `RUN_TESTS=True`) → internal run (section 6, set `RUN_INTERNAL=True`).
-- **Outputs of `run_engine(df, AS_OF)`:** a dict with `merchant`, `investigation` (ranked by `priority`), `top` (first `TOP_K`), `watch`, `quality` (unknown-coverage review), `portfolio` and `loans`.
+- **Sized for:** YARN, 8 cores, 128 GB executor memory, about 50k merchants and 90 days of data.
+- **History window:** `HISTORY=60`, `RECENT=30`. `SOURCE_DAYS` (default 90) is the source coverage you declare, and the run stops with "Insufficient declared source history" if it's too short. The original 90-day baseline would need 120 days. Shortening history from 90 to 60 days changes volume ratios.
+- **Before running:** call `tune_spark(spark)`. It sets 64 shuffle partitions and adaptive execution. Give it a partition-pruned 90-day input, because input validation still scans the whole source.
+- **Outputs of `run_engine(df, AS_OF)`:** a dict with `merchant`, `investigation` (ranked by `priority`), `top` (first `TOP_K`), `watch`, `quality` (unknown-coverage review), `portfolio`, `loans` and `cache`.
+- **Cache:** intermediate tables are persisted, and each step prints its row count and time. Call `result["cache"].close()` after your last action on the outputs to free them.
 - **Works after `from pyspark.sql.functions import *`:** `max` / `min` go through `builtins` copies (`_max`, `_min`).
-- **Status:** not yet run on Spark. Test on an approved internal sample first.
+- **Status:** not yet run on Spark, and not benchmarked. Before deploying, compare with the previous version (`HISTORY=60`) on the same input.
 
-## Robust score: how the statistics are computed
+## How this edition avoids the expensive joins
 
-`robust()` collects each field's count, median and scale (MAD × 1.4826, or IQR / 1.349 when MAD is 0) as small Python values with `.first()`, and adds them to `q` with `F.lit`. `q` is persisted first, because it's read once per field. The earlier version cross-joined `q` with statistics built from `q` itself. That made the query plan grow about 4× per field, and a local Spark run on 14 Dec 2026 failed with `java.lang.OutOfMemoryError: Java heap space` while planning, before it read any data. The fix was made on 14 Dec 2026 and **has not been run on Spark** (the user asked not to test). Only a syntax check and the star-import scan were done.
+- **Rolling breadth and episode links** use windows over one row per customer-day and +1 / −1 shop-visit events, instead of range joins.
+- **Peer leave-one-out** uses group totals and the top two merchants per group, instead of joining every merchant pair.
+- **`robust()`** computes all four fields' counts and percentiles in one aggregation, then the MADs in a second one. Both come back with `.first()` and are added with `F.lit`, so the plan doesn't grow per field.
 
 ## History
 
@@ -34,3 +40,10 @@
 - **Question:** "Want me to fix the `robust()` memory problem in the notebook and push it?"
 - **Answer:** "Ok".
 - **What was done:** only `robust()` changed (see "Robust score" above). The scores and the output columns (`<field>_cnt`, `_median`, `_scale`, `_score`, `score_components`, `robust_score`) are the same as before.
+
+**14 Dec 2026: replaced by the YARN optimized edition.** The user uploaded `merchant_fraud_workbench_v3_yarn_optimized.ipynb`.
+
+- **User's words:** "Replace".
+- **Question:** "1. Replace it and fix the bare `max`/`min` calls (recommended) … 2. Replace it exactly as uploaded".
+- **Answer:** "Ok" (1).
+- **What was done:** the uploaded notebook replaced the previous one. The only code change is the `builtins` copies (`_max`, `_min`) at the top of the configuration cell, used in the config assert, `snapshot()`, `robust()` and `_run_engine`. The upload has its own `robust()` fix, which replaces the one above. Not run on Spark (the user asked not to test). Only a syntax check and the star-import scan were done.
