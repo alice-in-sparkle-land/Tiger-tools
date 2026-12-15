@@ -1,5 +1,7 @@
 # Merchant fraud early warning (V3.0, YARN optimized edition)
 
+**Decision and output reference (V3.0.2):** [REFERENCE.md](REFERENCE.md), covering what each trigger means, the decision register D001–D200, the output dictionary, how to read a result, and backtesting.
+
 `merchant_fraud_workbench.ipynb` ranks shops for investigation from joint signals (cash loan + liquid product such as iPhone 17/18), rolling repeat and cross-shop borrowing, associated exposure, unknown cash coverage, peer fallback, volume and robust diagnostics. It builds a daily investigation queue. It prioritises investigations. It is not a fraud classifier, it blocks nothing automatically, and it does not confirm fraud.
 
 - **Runs in:** the server notebook, on an existing Spark DataFrame `df` (one row per loan). Spark only: no pandas, external services or UDFs.
@@ -27,6 +29,16 @@
 - **Section 7, historical snapshot runner:** `run_backtest(source_provider, first, last, coverage_start, coverage_end, output_root, source_version, step=7, save_loans=False)` runs one as-of date at a time (weekly by default) and writes Parquet to `<output_root>/<MODEL_VERSION>/<config hash>/<source hash>/merchant_only|with_loans/as_of_date=YYYY-MM-DD/`. It writes `merchant` (with `priority`) and `portfolio`, plus `loans` only with `save_loans=True` (sensitive IDs, so approved restricted storage only). A `complete` marker is written last, and dates that already have it are skipped, so a stopped run can be resumed. Use a new root when the source or config changes.
 - **Set up:** in the last code cell of section 7, set `COVERAGE_START` / `COVERAGE_END` (verified source coverage), the HDFS output root and a source version, then `RUN_BACKTEST=True`. The default provider `lambda start, end: df` is only valid when loan attributes never change after the fact. Otherwise, pass a point-in-time source.
 - **Section 8, outcome evaluation (FPD1/7/30):** a description only. It isn't built, because no FPD schema was supplied.
+- **Status:** not run on Spark.
+
+## V3.0.2 notebook
+
+`merchant_fraud_v3_0_2.ipynb` is a third notebook, kept next to the other two (which are unchanged). It's the V3.0.1 backtest notebook plus:
+
+- **Weighted robust score:** `SCORE_WEIGHTS` (raw_rate 0.40, enhanced_rate 0.30, historical_change 0.20, volume_reliable 0.10; provisional). `robust_score` is the weighted average of the available components, and `evidence_coverage` is the share of weight available. `peer_excess` and `repeat_rate_1` scores are diagnostic only.
+- **`statistical_trigger`:** `robust_score >= statistical_threshold`, from `SCORE_THRESHOLD` (default 80) or a `SEASONAL_THRESHOLDS` window. It's added to the `INVESTIGATE` rule. `evidence_coverage` is a late tie-breaker in `priority`.
+- **Section 8, evaluation functions:** `evaluate_merchants` (precision on resolved cases, bounds, known exposure capture), `evaluate_fpd` (FPD1/7/30 for direct-flagged loans vs unflagged), and `split_periods` (calibration / validation / test). They need label and outcome tables you supply.
+- **`MODEL_VERSION = '3.0.2-yarn'`**, and the config hash now includes the score settings.
 - **Status:** not run on Spark.
 
 ## History
@@ -64,3 +76,12 @@
 - **Question:** "1. Separate file next to the current one, as `python/fraud_radar/merchant_fraud_backtest.ipynb` (recommended) … 2. Replace the current notebook, in its own commit". Also: fix the bare `max`/`min` calls, no testing.
 - **Answer:** "Ok" (1, with the fix).
 - **What was done:** added as `merchant_fraud_backtest.ipynb`. The only code change is the `builtins` copies (`_max`, `_min`), used in the config assert, `snapshot()`, `robust()`, `_run_engine` and `required_days()`. The daily workbench is unchanged. Not run on Spark. Only a syntax check and the star-import scan were done.
+
+**15 Dec 2026: V3.0.2 and the reference added.** The user uploaded `merchant_fraud_workbench_v3_0_2.ipynb` and `merchant_fraud_reference.md`.
+
+- **User's words:** "Push to git".
+- **Questions:** "1. Where should V3.0.2 go? A (recommended): replace `merchant_fraud_backtest.ipynb` … B: replace both … C: add it as a third file" / "2. Where should the reference go? A (recommended): `python/fraud_radar/REFERENCE.md` … B: `docs/…`" / "3. Fix the bare `max`, `min`, `sum` and `any` calls …?"
+- **Answer:** "No, but the reference the same place with the merchant fraud file."
+- **Questions:** "1. What should happen to the V3.0.2 notebook? A: don't replace anything; add it as its own file, `merchant_fraud_v3_0_2.ipynb` … B: push only the reference …" / "2. … A: fix them as before. B: push exactly as uploaded."
+- **Answer:** "A" (taken as A for both).
+- **What was done:** the notebook was added as `merchant_fraud_v3_0_2.ipynb`, and the reference as `REFERENCE.md`, unchanged. The only code change is the `builtins` copies `_max`, `_min`, `_sum` and `_any`. They're used in the config assert, `snapshot()`, `robust()` (including `_any(w<=0 …)` and `_sum(SCORE_WEIGHTS.values())`), `_run_engine` and `required_days()`. Not run on Spark. Only a syntax check and the star-import scan were done.
