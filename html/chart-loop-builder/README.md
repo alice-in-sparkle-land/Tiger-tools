@@ -20,7 +20,7 @@ It needs pandas and matplotlib. The chart engine runs in its own clean namespace
 |---|---|
 | 1. Data | DataFrame variable name; your columns (paste `df.columns`, a CSV header or one per line) for suggestions and checks; **filters for everything** (applied before the loop, to every section and benchmark) |
 | 2. Loop over | Optional. None: one section with all rows, no benchmark, no contents page, file `All_data.png` with the default name. Or one or more columns (up to 6). Optional "only these values". With several columns: **each column separately** or **combinations**. Order (most rows first, or by name), top N, minimum rows, max sections (safety, default 50), skip blank values |
-| 3. Chart set | Charts drawn in every section: line, area, column, stacked columns (split), horizontal bar (ranked), combo (bars + line on the right axis), **KPI cards**. Measures: sum, count, distinct count, average, min, max, or a ratio A ÷ B, each with its own filters. A and B can be ratios themselves (a ratio of ratios) |
+| 3. Chart set | Charts drawn in every section: line, area, column, stacked columns (split), horizontal bar (ranked), combo (bars + line on the right axis), **KPI cards**, **summary table**. Measures: sum, count, distinct count, average, min, max, or a ratio A ÷ B, each with its own filters. A and B can be ratios themselves (a ratio of ratios) |
 | 4. Layout & titles | Charts per row (1–4), and optionally a count for each row (e.g. row 1 = 1, row 2 = 2, row 3 = 1; rows after the listed ones use the default); section title (or the title used with no loop column, default "All data") and chart titles and subtitles with wildcards; benchmark labels; contents page |
 | 5. Output | Folder, PDF name, PNG name per value, dpi (110 / 150 / 200 / 300), what to show in the notebook, highlight colour (Home Credit red `#E53C41` by default) |
 
@@ -37,6 +37,16 @@ It needs pandas and matplotlib. The chart engine runs in its own clean namespace
 - **Columns and horizontal bars:** Highlight bars → *Shades by value*. Bars are ranked: the top quarter dark red, then red, light red, and the lowest quarter grey (fewer steps when there are fewer than 4 bars). Default subtitle: `{value}: darker red = higher · grey dashed: {bench}`.
 - **Lines:** split a line chart by a column (one line per value) and list the shade order, darkest first, e.g. `90+, 60+, 30+, current`. Four values give dark red, red, light red, grey; more values get steps in between. Values not listed stay light grey. A split line uses the first measure and has no benchmark. Default subtitle: `Dark red → grey: 90+, 60+, 30+, current`.
 - The shades come from the highlight colour, so they follow it if you change it.
+
+## Summary table
+
+Rows grouped by one column (e.g. `day_decision`), one column per measure (any measure, including ratios of ratios). Order and top N work like the charts; with ascending order, top N keeps the last rows (e.g. the latest 10 days), and the table says "Showing 10 of 14 rows". It's drawn in the picture and the PDF only (no Excel). Tables have no benchmark and no default subtitle.
+
+Each column picks its colour:
+
+- **No colour.**
+- **Font gradient:** the highest values dark red and bold, then red, light red, and the lowest grey (4 steps; fewer when there are fewer rows).
+- **Highlight rules:** e.g. `≥ 0.72` → light red fill with red bold text, `< 0.68` → muted grey. Styles: light red fill + red bold, red bold text, bold, muted grey. The first rule that matches wins. Percent values are fractions (0.8 = 80%).
 
 ## KPI cards
 

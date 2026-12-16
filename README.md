@@ -17,7 +17,7 @@ Work tools for the BNPL / risk datamart. These are SQL pipelines run by `raya.py
 | [`html/sql-doc-builder/`](html/sql-doc-builder/) | Standalone HTML | Browser, offline | Draft documentation, data flow, column lineage and a shareable read-only copy |
 | [`html/monitor-config-builder/`](html/monitor-config-builder/) | Standalone HTML → `CONFIG` to paste | Browser (computer or phone), offline | Set up a monitor visually and copy the `CONFIG`: Ratio / Count for `run_monitor`, or Segment (metrics, timeframes, impact, combinations) for `run_segment_monitor` |
 | [`html/fisher/`](html/fisher/) | Standalone HTML → generated `.py` | Browser, then the server notebook (`spark`, `df`) | Declare columns, metrics and comparisons; get one `.py` that backtests Fisher-test triggers for sellers receiving suspiciously more BNPL money (rolling, self and peer tests, precision, recall, lead time, default lift) |
-| [`html/chart-loop-builder/`](html/chart-loop-builder/) | Standalone HTML → generated `.py` | Browser (computer or phone), then Jupyter (pandas `df`) | Build a chart set (lines, bars, stacked, combo, KPI cards, ratios of ratios) once and loop it over every value of one or more columns, or draw it once for all data: the value in red, a grey benchmark, one PNG per value plus one PDF |
+| [`html/chart-loop-builder/`](html/chart-loop-builder/) | Standalone HTML → generated `.py` | Browser (computer or phone), then Jupyter (pandas `df`) | Build a chart set (lines, bars, stacked, combo, KPI cards, summary tables, ratios of ratios) once and loop it over every value of one or more columns, or draw it once for all data: the value in red, a grey benchmark, one PNG per value plus one PDF |
 
 ## Layout
 
