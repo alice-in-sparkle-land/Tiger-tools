@@ -30,6 +30,7 @@ It needs pandas and matplotlib. The chart engine runs in its own clean namespace
 - You can also pick average per value, total, or no benchmark for each chart.
 - Stacked charts (and charts split by a column) have no benchmark.
 - With no loop column there is no benchmark: the section is all the data.
+- **Benchmark label** is its own setting, separate from Data labels: *at the end* (name + last value, the default), *every point* (small grey values under the dashed line), or *none*. It works on lines, areas, columns and combo charts; on horizontal bars the value is written over every grey tick. Turning the data labels off no longer hides the benchmark label.
 
 ## Shades (dark red → grey)
 
