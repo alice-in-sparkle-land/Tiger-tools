@@ -1,6 +1,6 @@
 # Chart Loop Builder
 
-Open `chart_loop_builder.html` in Chrome, on a computer or a phone. Build a **chart set** once, pick one or more **loop columns**, and it writes Python that draws the whole chart set again for **every value** of those columns. In each section that value is drawn in red, and a grey dashed benchmark (the total, or the average per value) is drawn for comparison.
+Open `chart_loop_builder.html` in Chrome, on a computer or a phone. Build a **chart set** once, pick one or more **loop columns**, and it writes Python that draws the whole chart set again for **every value** of those columns. The loop is optional: with no loop column you get one section with all rows. In each section that value is drawn in red, and a grey dashed benchmark (the total, or the average per value) is drawn for comparison.
 
 The page works offline and nothing is uploaded. Your projects are saved in the browser, with Export and Import backup (Merge or Replace).
 
@@ -19,9 +19,9 @@ It needs pandas and matplotlib. The chart engine runs in its own clean namespace
 | Step | What you set |
 |---|---|
 | 1. Data | DataFrame variable name; your columns (paste `df.columns`, a CSV header or one per line) for suggestions and checks; **filters for everything** (applied before the loop, to every section and benchmark) |
-| 2. Loop over | One or more columns (up to 6). Optional "only these values". With several columns: **each column separately** or **combinations**. Order (most rows first, or by name), top N, minimum rows, max sections (safety, default 50), skip blank values |
-| 3. Chart set | Charts drawn in every section: line, area, column, stacked columns (split), horizontal bar (ranked), combo (bars + line on the right axis). Measures: sum, count, distinct count, average, min, max, or a ratio A ÷ B, each with its own filters |
-| 4. Layout & titles | Charts per row (1–4); section and chart titles and subtitles with wildcards; benchmark labels; contents page |
+| 2. Loop over | Optional. None: one section with all rows, no benchmark, no contents page, file `All_data.png` with the default name. Or one or more columns (up to 6). Optional "only these values". With several columns: **each column separately** or **combinations**. Order (most rows first, or by name), top N, minimum rows, max sections (safety, default 50), skip blank values |
+| 3. Chart set | Charts drawn in every section: line, area, column, stacked columns (split), horizontal bar (ranked), combo (bars + line on the right axis), **KPI cards**. Measures: sum, count, distinct count, average, min, max, or a ratio A ÷ B, each with its own filters. A and B can be ratios themselves (a ratio of ratios) |
+| 4. Layout & titles | Charts per row (1–4); section title (or the title used with no loop column, default "All data") and chart titles and subtitles with wildcards; benchmark labels; contents page |
 | 5. Output | Folder, PDF name, PNG name per value, dpi (110 / 150 / 200 / 300), what to show in the notebook, highlight colour (Home Credit red `#E53C41` by default) |
 
 ## Benchmark
@@ -29,6 +29,13 @@ It needs pandas and matplotlib. The chart engine runs in its own clean namespace
 - **Auto** (default): the **average per value** for sums, counts and distinct counts; the **total of all data** for averages, min, max and ratios.
 - You can also pick average per value, total, or no benchmark for each chart.
 - Stacked charts (and charts split by a column) have no benchmark.
+- With no loop column there is no benchmark: the section is all the data.
+
+## KPI cards
+
+A KPI chart is a set of cards (1–6 per row) that takes one slot in the chart set, like any other chart. Each card has a label, a measure, a format (number, compact, percent), decimals, a prefix and suffix, and an optional note. The section's value is in red, with the benchmark in grey under it, e.g. `All: 63.3%` or `Avg per product: 1,458`. With no loop column, the value is dark and there is no benchmark.
+
+**Ratio of ratios:** set Calculation to *Ratio*, then set A and B to *Ratio* too, each with its own a, b and filters. Example: %AR BNPL ÷ %AR Cash = (approved BNPL ÷ BNPL) ÷ (approved Cash ÷ Cash). This works in any measure, not only KPI cards. A ratio with a zero or empty denominator shows `–`.
 
 ## Wildcards
 
