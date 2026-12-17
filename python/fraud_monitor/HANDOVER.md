@@ -27,6 +27,14 @@ The requirements doc (purpose, each step's inputs, what it does and produces, co
 
 ## Change log
 
+### 2026-12-17: ready for millions of rows
+
+- **Asked:** "I need optimization to adapt with million rows?" Then "Ok" to the plan: fix the slow and risky parts, benchmark before and after on a few million rows, check results stay the same, push.
+- **Measured before:** 2.1M generated rows, 1,500 shops, 4,500 employees: 431 s, of which 300 s in the pandas status loop; results file 67 MB.
+- **Built:** vectorised `evaluate`, `_z_scores`, `segment_status` and segment labels; shared flags via groupBy + join with `ignore_values` (also in the page's derived column editor); neighbour check on per-day counts; investigation computes only the metrics it needs (`_metric_closure`); only used columns are read (`used_aliases`); Arrow for Spark → pandas when pyarrow exists, settings restored; slimmer results (`report.keep_all_segments` to keep all); a timed print per step (repo rule).
+- **Checked:** on the dummy data, evaluation (5,069 rows) and segment status are identical; incidents, causes, drill-downs, change log and actions identical apart from last-digit rounding; PSI differs by at most 0.0005 because its score bands use approximate quantiles, which depend on data order, and no PSI level changed. Test passes. Measured after: 91 s, results 3.4 MB.
+- **Not changed (offered earlier, not yet agreed):** empty column mappings still stop the run, and names are still matched with exact case.
+
 ### 2026-12-17: one live "Download JSON"
 
 - **Asked:** "I change the source in basic part. But the config doesn't change." Then: "give one download json option".

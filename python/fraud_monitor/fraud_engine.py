@@ -40,7 +40,10 @@ import builtins as _bi
 import json
 import math
 import sys
+import time
 from datetime import datetime, timedelta
+
+import numpy as np
 
 import pandas as pd
 from pyspark.sql import DataFrame, SparkSession, Window
@@ -171,7 +174,8 @@ def load_data(spark: SparkSession, cfg: dict, df: DataFrame | None = None) -> Da
     if missing:
         raise ValueError("These mapped columns were not found in the data: " + ", ".join(missing))
     # keep the trigger flag columns as they are, they are renamed in add_triggers
-    keep = [F.col(f"`{r}`").alias(a) for a, r in cfg["columns"].items() if r]
+    used = used_aliases(cfg)
+    keep = [F.col(f"`{r}`").alias(a) for a, r in cfg["columns"].items() if r and a in used]
     trig = cfg.get("triggers", {})
     if trig.get("format") == "flags":
         for name, real in (trig.get("flags") or {}).items():
@@ -179,6 +183,26 @@ def load_data(spark: SparkSession, cfg: dict, df: DataFrame | None = None) -> Da
                 raise ValueError(f"Trigger flag column '{real}' for trigger '{name}' was not found.")
             keep.append(F.col(f"`{real}`").alias(_trig_col(name)))
     return df.select(*keep)
+
+
+def used_aliases(cfg: dict) -> set:
+    """Fixed names the config actually uses anywhere (metrics, segments, rules...).
+    Only these columns are read, so a wide table costs no more than the columns you use."""
+    found = set()
+
+    def walk(o):
+        if isinstance(o, dict):
+            for k, v in o.items():
+                found.add(str(k))
+                walk(v)
+        elif isinstance(o, (list, tuple)):
+            for v in o:
+                walk(v)
+        elif isinstance(o, str):
+            found.add(o)
+
+    walk({k: v for k, v in cfg.items() if k != "columns"})
+    return {a for a in cfg["columns"] if a in found}
 
 
 def _cond(c: dict):
@@ -277,7 +301,8 @@ def add_derived(df: DataFrame, cfg: dict) -> DataFrame:
 
     type 'condition'   : 1/0 flag where all conditions hold
     type 'shared'      : 1/0 flag where the value of `column` is used by at least
-                         `min_count` applications in the loaded window (rings)
+                         `min_count` applications in the loaded window (rings).
+                         Empty values and `ignore_values` (dummy phones...) never count.
     type 'shared_count': how many applications share this value of `column`
     type 'bucket'      : label from numeric `column` cut at `edges`
     type 'days_between': whole days from `start` column to `end` column
@@ -287,13 +312,22 @@ def add_derived(df: DataFrame, cfg: dict) -> DataFrame:
         if typ == "condition":
             df = df.withColumn(name, where_expr(d.get("where"), d.get("logic", "all")).cast("int"))
         elif typ in ("shared", "shared_count"):
+            # Count applications per value with a groupBy and join it back. A window would send every
+            # empty value (and dummy values such as 0000000) to one task, which can run out of memory.
             c = d["column"]
-            w = Window.partitionBy(c)
-            cnt = F.when(F.col(c).isNotNull(), F.count(F.lit(1)).over(w))
+            keep = F.col(c).isNotNull()
+            ignore = [v for v in (d.get("ignore_values") or []) if v not in (None, "")]
+            if ignore:
+                keep = keep & ~F.col(c).cast("string").isin([str(v) for v in ignore])
+            tmp = f"__cnt__{name}"
+            counts = df.where(keep).groupBy(c).agg(F.count(F.lit(1)).alias(tmp))
+            if ignore:
+                counts = counts.where(~F.col(c).cast("string").isin([str(v) for v in ignore]))
+            df = df.join(counts, on=c, how="left")
             if typ == "shared_count":
-                df = df.withColumn(name, cnt)
+                df = df.withColumn(name, F.col(tmp)).drop(tmp)
             else:
-                df = df.withColumn(name, F.coalesce((cnt >= int(d.get("min_count", 3))).cast("int"), F.lit(0)))
+                df = df.withColumn(name, F.coalesce((F.col(tmp) >= int(d.get("min_count", 3))).cast("int"), F.lit(0))).drop(tmp)
         elif typ == "bucket":
             edges = [float(x) for x in d["edges"]]
             c = F.col(d["column"])
@@ -483,10 +517,21 @@ def segment_label(row, cols) -> str:
     return " | ".join(f"{c}={row[c]}" for c in cols)
 
 
+def _labels(p: pd.DataFrame, cols: list) -> pd.Series:
+    """Vectorised segment_label for a whole frame."""
+    if not cols:
+        return pd.Series(["All"] * len(p), index=p.index, dtype=object)
+    out = None
+    for c in cols:
+        part = c + "=" + p[c].astype(object).map(str)
+        out = part if out is None else out + " | " + part
+    return out
+
+
 def to_long(pdf: pd.DataFrame, dim: dict, metrics: list[dict]) -> pd.DataFrame:
     cols = dim.get("columns", [])
     p = pdf.copy()
-    p["segment"] = p.apply(lambda r: segment_label(r, cols), axis=1) if len(p) else []
+    p["segment"] = _labels(p, cols)
     ids = [m["id"] for m in metrics if m["id"] in p.columns]
     long = p.melt(id_vars=["segment", "WEEK"] + cols, value_vars=ids, var_name="metric", value_name="value")
     long["dimension"] = dim["name"]
@@ -519,132 +564,123 @@ def pick_report_week(pdf_all: pd.DataFrame, cfg: dict, max_date) -> pd.Timestamp
 
 
 def evaluate(long: pd.DataFrame, metrics: list[dict], cfg: dict, report_week: pd.Timestamp) -> pd.DataFrame:
-    """For the report week: value, baseline, change and status per segment and metric."""
+    """For the report week: value, baseline, change and status per segment and metric.
+    Whole-table pandas operations, so thousands of segments x dozens of metrics stay fast."""
     a = cfg["alerts"]
     nb = int(cfg["time"].get("baseline_weeks", 4))
     mdef = {m["id"]: m for m in metrics}
     vol_metric = a.get("volume_metric")
     min_vol = float(a.get("min_volume", 0) or 0)
-    rows = []
-    for (dim, seg, met), g in long.groupby(["dimension", "segment", "metric"], sort=False):
-        m = mdef.get(met, {})
-        g = g.sort_values("WEEK")
-        cur = g.loc[g["WEEK"] == report_week, "value"]
-        cur = float(cur.iloc[0]) if len(cur) and pd.notna(cur.iloc[0]) else float("nan")
-        hist = g.loc[g["WEEK"] < report_week].dropna(subset=["value"]).tail(nb)["value"]
-        base = float(hist.mean()) if len(hist) else float("nan")
-        sd = float(hist.std()) if len(hist) > 1 else float("nan")
-        change_abs = cur - base if not (math.isnan(cur) or math.isnan(base)) else float("nan")
-        change_pct = change_abs / _abs(base) if base not in (0,) and not math.isnan(change_abs) and base != 0 else (float("inf") if change_abs and change_abs > 0 and base == 0 else float("nan"))
-        rows.append({"dimension": dim, "segment": seg, "metric": met, "value": cur, "baseline": base,
-                     "baseline_sd": sd, "change_abs": change_abs, "change_pct": change_pct,
-                     "weeks_in_baseline": int(len(hist))})
-    ev = pd.DataFrame(rows)
-    if ev.empty:
-        return ev
-    # volume per segment for the minimum volume rule
+    keys = ["dimension", "segment", "metric"]
+    if long.empty:
+        return pd.DataFrame()
+    base_keys = long[keys].drop_duplicates()
+    cur = long.loc[long["WEEK"] == report_week, keys + ["value"]].drop_duplicates(subset=keys)
+    hist = long.loc[(long["WEEK"] < report_week) & long["value"].notna(), keys + ["WEEK", "value"]]
+    hist = hist.sort_values("WEEK").groupby(keys, sort=False).tail(nb)
+    hs = hist.groupby(keys, sort=False)["value"].agg(baseline="mean", baseline_sd="std", weeks_in_baseline="count").reset_index()
+    ev = base_keys.merge(cur, on=keys, how="left").merge(hs, on=keys, how="left")
+    ev["weeks_in_baseline"] = ev["weeks_in_baseline"].fillna(0).astype(int)
+    v, b = ev["value"].astype(float), ev["baseline"].astype(float)
+    ev["value"], ev["baseline"] = v, b
+    ev["baseline_sd"] = ev["baseline_sd"].astype(float)
+    ch = v - b
+    ev["change_abs"] = ch
+    with np.errstate(divide="ignore", invalid="ignore"):
+        pct = ch / b.abs()
+    pct = pct.where(b != 0, np.where(ch > 0, np.inf, np.nan))
+    ev["change_pct"] = pct.where(b.notna() & ch.notna() | (b == 0), np.nan)
+    ev.loc[(b == 0) & ~(ch > 0), "change_pct"] = np.nan
     if vol_metric:
-        vol = ev[ev["metric"] == vol_metric][["dimension", "segment", "value"]].rename(columns={"value": "volume"})
+        vol = ev.loc[ev["metric"] == vol_metric, ["dimension", "segment", "value"]].rename(columns={"value": "volume"})
         ev = ev.merge(vol, on=["dimension", "segment"], how="left")
     else:
-        ev["volume"] = float("nan")
+        ev["volume"] = np.nan
 
-    def status(r):
-        m = mdef.get(r["metric"], {})
-        direction = m.get("alert", "none")
-        if direction == "none":
-            return "info"
-        if math.isnan(r["value"]) or math.isnan(r["baseline"]):
-            return "no_data"
-        if min_vol and (pd.isna(r["volume"]) or r["volume"] < min_vol):
-            return "low_volume"
-        ch = r["change_pct"]
-        if direction == "up":
-            s = ch
-        elif direction == "down":
-            s = -ch
-        else:
-            s = _abs(ch)
-        min_abs = float(m.get("min_abs", 0) or 0)
-        if _abs(r["change_abs"]) < min_abs:
-            return "green"
-        red = float(m.get("red_pct", a["red_pct"]))
-        amber = float(m.get("amber_pct", a["amber_pct"]))
-        if s >= red:
-            return "red"
-        if s >= amber:
-            return "amber"
-        if s >= amber * float(a.get("watch_ratio", 0.7)):
-            return "watch"
-        return "green"
+    def per_metric(key, default=None):
+        return ev["metric"].map({k: mm.get(key, default) for k, mm in mdef.items()})
+
+    direction = per_metric("alert", "none").fillna("none")
+    min_abs = pd.to_numeric(per_metric("min_abs", 0), errors="coerce").fillna(0)
+    red = pd.to_numeric(per_metric("red_pct", None), errors="coerce").fillna(float(a["red_pct"]))
+    amber = pd.to_numeric(per_metric("amber_pct", None), errors="coerce").fillna(float(a["amber_pct"]))
+    watch_ratio = float(a.get("watch_ratio", 0.7))
+    cp = ev["change_pct"]
+    sdir = np.where(direction == "up", cp, np.where(direction == "down", -cp, cp.abs()))
+    sdir = pd.Series(sdir, index=ev.index)
+    st = pd.Series("green", index=ev.index, dtype=object)
+    st[sdir >= amber * watch_ratio] = "watch"
+    st[sdir >= amber] = "amber"
+    st[sdir >= red] = "red"
+    st[ev["change_abs"].abs() < min_abs] = "green"
+    if min_vol:
+        st[ev["volume"].isna() | (ev["volume"] < min_vol)] = "low_volume"
+    st[ev["value"].isna() | ev["baseline"].isna()] = "no_data"
+    st[direction == "none"] = "info"
 
     ev["z"] = _z_scores(ev, mdef, nb)
-    look_val = {(r.dimension, r.segment, r.metric): r.value for r in ev.itertuples()}
     z_red, z_amber = float(a.get("z_red", 3)), float(a.get("z_amber", 2))
-
-    def gated(r):
-        st = status(r)
-        if st not in ("red", "amber", "watch") or pd.isna(r["z"]):
-            return st
-        direction = mdef.get(r["metric"], {}).get("alert", "none")
-        z = r["z"] if direction == "up" else (-r["z"] if direction == "down" else _abs(r["z"]))
-        # a move only counts if it is too big to be noise for this volume
-        m = mdef.get(r["metric"], {})
-        if m.get("agg") == "ratio" and m.get("format") == "pct":
-            num = look_val.get((r["dimension"], r["segment"], m.get("numerator")))
-            if num is not None and not pd.isna(num) and num < float(a.get("min_events", 5)):
-                return "watch"  # too few cases behind the rate to call it
-        if st == "red" and z < z_red:
-            st = "amber"
-        if st == "amber" and z < z_amber:
-            st = "watch"
-        if st == "watch" and z < z_amber * float(a.get("watch_ratio", 0.7)):
-            st = "green"
-        return st
-
-    ev["status"] = ev.apply(gated, axis=1)
-    return ev
+    z = ev["z"]
+    zdir = pd.Series(np.where(direction == "up", z, np.where(direction == "down", -z, z.abs())), index=ev.index)
+    gate = st.isin(["red", "amber", "watch"]) & z.notna()
+    # too few cases behind a rate to call it
+    is_rate = (per_metric("agg") == "ratio") & (per_metric("format") == "pct")
+    num_id = per_metric("numerator")
+    look = ev.set_index(keys)["value"]
+    num_val = pd.Series(look.reindex(pd.MultiIndex.from_arrays([ev["dimension"], ev["segment"], num_id])).values, index=ev.index)
+    few = gate & is_rate & num_val.notna() & (num_val < float(a.get("min_events", 5)))
+    g = gate & ~few
+    st[g & (st == "red") & (zdir < z_red)] = "amber"
+    st[g & (st == "amber") & (zdir < z_amber)] = "watch"
+    st[g & (st == "watch") & (zdir < z_amber * watch_ratio)] = "green"
+    st[few] = "watch"
+    ev["status"] = st
+    cols = ["dimension", "segment", "metric", "value", "baseline", "baseline_sd", "change_abs", "change_pct",
+            "weeks_in_baseline", "volume", "z", "status"]
+    return ev[cols]
 
 
-def _z_scores(ev: pd.DataFrame, mdef: dict, nb: int) -> list:
+def _z_scores(ev: pd.DataFrame, mdef: dict, nb: int) -> pd.Series:
     """How unusual the move is given the volume behind it.
     Proportions (ratio metrics shown as %): binomial z with the denominator as n.
     Counts: Poisson z. Anything else: no z, so only the % thresholds apply."""
-    look = {(r.dimension, r.segment, r.metric): r for r in ev.itertuples()}
-    out = []
-    for r in ev.itertuples():
-        m = mdef.get(r.metric, {})
-        z = float("nan")
-        try:
-            if m.get("agg") == "ratio" and m.get("format") == "pct":
-                d = look.get((r.dimension, r.segment, m.get("denominator")))
-                n = d.value if d is not None else float("nan")
-                nbase = d.baseline if d is not None else float("nan")
-                if n and n > 0 and not math.isnan(r.baseline):
-                    floor = 0.5 / (_max(nbase, 1) * nb + 1)
-                    p0 = _min(_max(r.baseline, floor), 1 - floor)
-                    z = (r.value - p0) / math.sqrt(p0 * (1 - p0) / n)
-            elif m.get("agg") == "count" and not math.isnan(r.baseline):
-                z = (r.value - r.baseline) / math.sqrt(_max(r.baseline, 1))
-        except Exception:
-            pass
-        out.append(z)
-    return out
+    keys = ["dimension", "segment", "metric"]
+    agg = ev["metric"].map({k: m.get("agg") for k, m in mdef.items()})
+    fmt = ev["metric"].map({k: m.get("format") for k, m in mdef.items()})
+    den_id = ev["metric"].map({k: m.get("denominator") for k, m in mdef.items()})
+    idx = ev.set_index(keys)
+    mi = pd.MultiIndex.from_arrays([ev["dimension"], ev["segment"], den_id])
+    n = pd.Series(idx["value"].reindex(mi).values, index=ev.index).astype(float)
+    nbase = pd.Series(idx["baseline"].reindex(mi).values, index=ev.index).astype(float)
+    v, b = ev["value"].astype(float), ev["baseline"].astype(float)
+    z = pd.Series(np.nan, index=ev.index)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        floor = 0.5 / (np.maximum(nbase, 1) * nb + 1)
+        floor = floor.where(nbase.notna())
+        p0 = np.minimum(np.maximum(b, floor.fillna(-np.inf)), (1 - floor).fillna(np.inf))
+        zr = (v - p0) / np.sqrt(p0 * (1 - p0) / n)
+        zc = (v - b) / np.sqrt(np.maximum(b, 1))
+    rate = (agg == "ratio") & (fmt == "pct") & (n > 0) & b.notna()
+    z[rate] = zr[rate]
+    cnt = (agg == "count") & b.notna()
+    z[cnt] = zc[cnt]
+    return z.replace([np.inf, -np.inf], np.nan)
 
 
 def segment_status(ev: pd.DataFrame) -> pd.DataFrame:
     rank = {"red": 3, "amber": 2, "watch": 1, "green": 0}
-    e = ev[ev["status"].isin(rank)].copy()
-    e["rank"] = e["status"].map(rank)
+    e = ev[ev["status"].isin(rank)][["dimension", "segment", "metric", "status"]].copy()
     if e.empty:
         return pd.DataFrame(columns=["dimension", "segment", "status", "drivers"])
-    out = []
-    for (dim, seg), g in e.groupby(["dimension", "segment"], sort=False):
-        top = int(g["rank"].max())
-        st = {3: "red", 2: "amber", 1: "watch", 0: "green"}[top]
-        drivers = g[g["rank"] == top]["metric"].tolist() if top >= 1 else []
-        out.append({"dimension": dim, "segment": seg, "status": st, "drivers": drivers})
-    return pd.DataFrame(out)
+    e["rank"] = e["status"].map(rank)
+    keys = ["dimension", "segment"]
+    top = e.groupby(keys, sort=False)["rank"].max().rename("top").reset_index()
+    e = e.merge(top, on=keys, how="left")
+    drv = e[(e["rank"] == e["top"]) & (e["top"] >= 1)].groupby(keys, sort=False)["metric"].agg(list).rename("drivers").reset_index()
+    out = top.merge(drv, on=keys, how="left")
+    out["status"] = out["top"].map({3: "red", 2: "amber", 1: "watch", 0: "green"})
+    out["drivers"] = out["drivers"].apply(lambda x: x if isinstance(x, list) else [])
+    return out[["dimension", "segment", "status", "drivers"]]
 
 
 # --------------------------------------------------------------------------
@@ -793,10 +829,11 @@ def investigate(df: DataFrame, cfg: dict, metrics: list[dict], ev: pd.DataFrame,
         drv = mdef.get(r["drivers"][0], {}) if r["drivers"] else {}
         attr = drv.get("numerator") if drv.get("agg") == "ratio" else drv.get("id")
         seg_cols = list(_seg_dict(seg).keys())
+        needed = _metric_closure([attr, drv.get("id")], mdef)
         for dc in drill_cols:
             if dc in seg_cols:
                 continue
-            pdf = compute_metrics(sdf.where(F.col(dc).isNotNull()), metrics, [dc])
+            pdf = compute_metrics(sdf.where(F.col(dc).isNotNull()), needed, [dc])
             if pdf.empty:
                 continue
             cur = pdf[pdf["WEEK"] == rw].set_index(dc)
@@ -857,6 +894,19 @@ def investigate(df: DataFrame, cfg: dict, metrics: list[dict], ev: pd.DataFrame,
         findings.append(f)
     window.unpersist()
     return findings
+
+
+def _metric_closure(ids, mdef: dict) -> list:
+    """The metrics needed to compute these ids (a ratio needs its two parts, and so on)."""
+    out, todo = [], [i for i in ids if i]
+    while todo:
+        i = todo.pop()
+        m = mdef.get(i)
+        if not m or m in out:
+            continue
+        out.append(m)
+        todo += [m.get(k) for k in ("numerator", "denominator", "left", "right") if m.get(k)]
+    return out
 
 
 def write_sample(df: DataFrame, cfg: dict, findings: list[dict], report_week, path: str):
@@ -1000,12 +1050,20 @@ def evaluate_actions(df: DataFrame, cfg: dict, metrics: list[dict], report_week)
         if nc:
             acts = df.where(F.col(dcol).isNotNull()).groupBy(ent).agg(F.min(F.to_date(F.col(dcol))).alias("adate"),
                                                                       F.first(nc, ignorenulls=True).alias("nb"))
-            j = (df.join(acts.select(F.col("nb").alias(nc), F.col(ent).alias("__blocked"), "adate"), on=nc)
-                   .where(F.col(ent).cast("string") != F.col("__blocked").cast("string"))
-                   .withColumn("__weeks", F.floor(F.datediff(F.col("__date"), F.col("adate")) / 7))
-                   .where((F.col("__weeks") >= -win) & (F.col("__weeks") < win))
-                   .withColumn("__period", F.when(F.col("__weeks") < 0, "before").otherwise("after")))
-            dp = j.groupBy("__blocked", "__period").count().toPandas()
+            # Count per neighbour area, entity and day first (small), then match blocked entities in pandas.
+            # Joining every application with every blocked entity of its area multiplies rows.
+            ap = acts.where(F.col("nb").isNotNull()).toPandas()
+            dp = pd.DataFrame()
+            if not ap.empty:
+                areas = [x for x in ap["nb"].dropna().unique().tolist()]
+                day = (df.where(F.col(nc).isin(areas) & F.col(ent).isNotNull())
+                         .groupBy(nc, ent, "__date").count().toPandas())
+                if not day.empty:
+                    j = day.merge(ap.rename(columns={"nb": nc, ent: "__blocked"}), on=nc)
+                    j = j[j[ent].astype(str) != j["__blocked"].astype(str)]
+                    wk = np.floor((pd.to_datetime(j["__date"]) - pd.to_datetime(j["adate"])).dt.days / 7)
+                    j = j[(wk >= -win) & (wk < win)].assign(__period=np.where(wk[(wk >= -win) & (wk < win)] < 0, "before", "after"))
+                    dp = j.groupby(["__blocked", "__period"], as_index=False)["count"].sum()
             if not dp.empty:
                 dpv = dp.pivot_table(index="__blocked", columns="__period", values="count", aggfunc="sum").fillna(0)
                 for k, rr in dpv.iterrows():
@@ -1156,19 +1214,47 @@ def run(config, spark: SparkSession | None = None, out_path: str | None = None,
     this week, judged against the baseline weeks just before it. In that review mode
     the incident history is read but never overwritten, so the weekly run is not disturbed.
     """
+    t0 = time.time()
+
+    def step(msg):
+        print(f"[fraud_monitor {time.time() - t0:7.1f}s] {msg}", flush=True)
+
     cfg = load_config(config)
     review = bool(report_week)
     if report_week:
         cfg["time"]["report_week"] = str(report_week)
     spark = spark or SparkSession.builder.getOrCreate()
-    raw = load_data(spark, cfg, df)
-    problems = validate_config(cfg, set(raw.columns))
+    # Arrow makes Spark -> pandas copies much faster; Spark falls back by itself when pyarrow is missing.
+    try:
+        import pyarrow  # noqa: F401
+        arrow_keys = ["spark.sql.execution.arrow.pyspark.enabled", "spark.sql.execution.arrow.pyspark.fallback.enabled"]
+    except ImportError:
+        arrow_keys = []  # without pyarrow, leave Spark's settings as they are (no warning on every copy)
+    arrow_before = {k: spark.conf.get(k, None) for k in arrow_keys}
+    for k in arrow_keys:
+        spark.conf.set(k, "true")
+    try:
+        return _run(cfg, spark, out_path, history_path, df, sample_path, review, step)
+    finally:
+        for k, v in arrow_before.items():
+            if v is None:
+                spark.conf.unset(k)
+            else:
+                spark.conf.set(k, v)
+
+
+def _run(cfg, spark, out_path, history_path, df, sample_path, review, step) -> dict:
+    step("loading data")
+    raw = load_data(spark, cfg, df)  # stops if a mapped column is missing; reads only the columns in use
+    problems = validate_config(cfg, set(cfg["columns"]))
     if problems:
         raise ValueError("Config problems:\n- " + "\n- ".join(problems))
+    step(f"preparing: {len(raw.columns)} columns used")
     data, trig_names, lever_info = prepare(raw, cfg)
     data.cache()
     max_date = data.agg(F.max("__date")).collect()[0][0]
     metrics = all_metrics(cfg, trig_names, lever_info)
+    step(f"data through {max_date}; {len(trig_names)} triggers, {len(metrics)} metrics")
 
     longs, wide_by_dim = [], {}
     for dim in cfg["dimensions"]:
@@ -1177,6 +1263,7 @@ def run(config, spark: SparkSession | None = None, out_path: str | None = None,
             for c in dim.get("columns", []):
                 dsrc = dsrc.where(F.col(c).isNotNull())
         pdf = compute_metrics(dsrc, metrics, dim.get("columns", []))
+        step(f"metrics by {dim['name']}: {len(pdf):,} segment-weeks")
         apply_maturity(pdf, metrics, max_date)
         wide_by_dim[dim["name"]] = pdf
         longs.append(to_long(pdf, dim, metrics))
@@ -1187,15 +1274,18 @@ def run(config, spark: SparkSession | None = None, out_path: str | None = None,
 
     ev = evaluate(long, metrics, cfg, report_week)
     seg_stat = segment_status(ev)
+    step(f"status for week {report_week:%Y-%m-%d}: " + ", ".join(f"{k} {v}" for k, v in seg_stat["status"].value_counts().items()))
 
     s = cfg.get("strategy", {})
     sdim_name = s.get("dimension") or first_dim
     sdim = next((d for d in cfg["dimensions"] if d["name"] == sdim_name), cfg["dimensions"][0])
     psi = psi_table(data, cfg, report_week, sdim.get("columns", []))
     clog = change_log(long, cfg, report_week, sdim["name"])
+    step(f"underwriting changes: {len(clog)} steps logged")
 
     findings = investigate(data, cfg, metrics, ev, seg_stat, report_week, trig_names)
     classify(findings, ev, psi, clog, cfg, report_week)
+    step(f"investigated {len(findings)} flagged segments")
 
     history = None
     if history_path:
@@ -1206,6 +1296,7 @@ def run(config, spark: SparkSession | None = None, out_path: str | None = None,
             history = None
     incidents, new_history = build_incidents(findings, ev, cfg, report_week, history)
     actions = evaluate_actions(data, cfg, metrics, report_week)
+    step(f"{len(incidents)} incidents; {len(actions)} action types followed up")
 
     if sample_path:
         write_sample(data, cfg, findings, report_week, sample_path)
@@ -1213,6 +1304,18 @@ def run(config, spark: SparkSession | None = None, out_path: str | None = None,
     nb = int(cfg["time"].get("baseline_weeks", 4))
     trend_dims = cfg.get("report", {}).get("trend_dimensions") or [first_dim]
     trends = long[long["dimension"].isin(trend_dims)][["dimension", "segment", "WEEK", "metric", "value"]]
+    # Keep the results file small. The report shows every segment of the first level, the watch list
+    # of the first two levels, and red / amber segments of any level; nothing else is written.
+    if not cfg.get("report", {}).get("keep_all_segments"):
+        top2 = [d["name"] for d in cfg["dimensions"][:2]]
+        wanted = (seg_stat["dimension"] == first_dim) | seg_stat["status"].isin(["red", "amber"]) | (
+            seg_stat["dimension"].isin(top2) & (seg_stat["status"] == "watch"))
+        seg_out = seg_stat[wanted]
+        keep = set(zip(seg_out["dimension"], seg_out["segment"]))
+        mask = (ev["dimension"] == first_dim) | pd.Series([k in keep for k in zip(ev["dimension"], ev["segment"])], index=ev.index)
+        ev_out = ev[mask]
+    else:
+        ev_out, seg_out = ev, seg_stat
 
     results = {
         "engine_version": ENGINE_VERSION,
@@ -1229,8 +1332,8 @@ def run(config, spark: SparkSession | None = None, out_path: str | None = None,
         "thresholds": cfg["alerts"],
         "triggers": trig_names,
         "levers": {k: {kk: vv for kk, vv in v.items() if kk != "flag"} for k, v in lever_info.items()},
-        "segment_status": _records(seg_stat),
-        "evaluation": _records(ev),
+        "segment_status": _records(seg_out),
+        "evaluation": _records(ev_out),
         "trends": _records(trends),
         "psi": _records(psi),
         "change_log": _records(clog),
@@ -1248,6 +1351,7 @@ def run(config, spark: SparkSession | None = None, out_path: str | None = None,
         with open(history_path, "w", encoding="utf-8") as fh:
             json.dump(new_history, fh, ensure_ascii=False, indent=1)
     data.unpersist()
+    step("done" + (f": {out_path}" if out_path else ""))
     return results
 
 

@@ -36,6 +36,29 @@ Open the results JSON in the page's Report tab.
 6. **Incidents:** merge segments that are one attack (nested segments the parent's drill-down points to, or shared `merge_on` entities), rank by expected loss = exposure × likelihood × (1 + volume growth), status new / ongoing / contained / closed against the history file.
 7. **Actions:** before vs after each block or sanction by type, and volume moving to neighbours after a block.
 
+## Large data (millions of rows)
+
+Measured on 2.1 million generated applications, 1,500 shops and 4,500 employees, five segment levels including Product × Employee, on a 2-core local Spark session:
+
+| | Before | Now |
+| --- | --- | --- |
+| Total run | 431 s | 91 s |
+| Status per segment and metric | 300 s | 2.5 s |
+| Results file | 67 MB | 3.4 MB |
+
+What makes it scale:
+
+- **Status** is computed with whole-table pandas operations, not one segment at a time.
+- **Shared phone / device flags** count with a `groupBy` and a join, not a window, so empty values cannot pile into one task. Dummy values can be listed in the derived column's `ignore_values` and never count as shared.
+- **Neighbour check after blocks** counts per area, shop and day first, then matches blocked shops on that small table.
+- **Investigation** computes only the metrics each drill-down needs.
+- **Only the columns the config uses** are read and cached.
+- **Spark → pandas copies use Arrow** when pyarrow is installed; your Spark settings are restored after the run.
+- **The results file** keeps every segment of the first level, the watch list of the first two levels, and red / amber segments of any level. Set `"report": {"keep_all_segments": true}` to keep everything.
+- **Each step prints its time**, e.g. `[fraud_monitor   54.1s] status for week 2026-12-07: ...`.
+
+Most of the remaining time is Spark work (the metric aggregations and the investigation drill-downs), which grows with the cluster.
+
 ## Dummy data and example
 
 - `make_dummy_data.py`: writes `dummy_applications.csv`, 13 invented weeks, three products, with a planted fraud ring (shop S017 from 3 Dec), a cash loan underwriting relax (30 Nov), a revolving limit relax (16 Nov), a full block, a random 50% block and a yellow card.

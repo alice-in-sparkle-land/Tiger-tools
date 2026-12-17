@@ -400,7 +400,10 @@ function drawDerived(s) {
         d.where = d.where || [];
         body.append(h("div", { class: "row" }, "Rows where", sel(d, "logic", [["all", "all"], ["any", "any"]], { blank: false }), "of these hold:"), conditions(d.where));
       } else if (d.type === "shared" || d.type === "shared_count") {
-        body.append(h("div", { class: "grid" }, field("Identifier column", sel(d, "column", columnsKnown())), d.type === "shared" ? field("Shared when used by at least", inp(d, "min_count", { type: "number", min: 2 })) : null));
+        const ig = h("input", { value: (d.ignore_values || []).join(", "), placeholder: "e.g. 0000000000, UNKNOWN" });
+        ig.addEventListener("input", () => { d.ignore_values = ig.value.split(",").map((x) => x.trim()).filter(Boolean); save(); });
+        body.append(h("div", { class: "grid" }, field("Identifier column", sel(d, "column", columnsKnown())), d.type === "shared" ? field("Shared when used by at least", inp(d, "min_count", { type: "number", min: 2 })) : null,
+          field("Ignore these values", ig, "dummy values that are not a real shared identifier; empty values never count")));
       } else if (d.type === "bucket") {
         const e = h("input", { value: (d.edges || []).join(", "), placeholder: "e.g. 500, 550, 600, 650" });
         e.addEventListener("input", () => { d.edges = e.value.split(",").map((x) => Number(x.trim())).filter((x) => !isNaN(x)); save(); });
