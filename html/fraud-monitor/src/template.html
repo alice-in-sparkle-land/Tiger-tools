@@ -1,0 +1,870 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fraud monitoring tool</title>
+<style>
+:root{--bg:#f7f7f5;--panel:#fff;--fg:#1d1d1b;--muted:#6b6b66;--line:#e3e2dd;--accent:#2f5d8a;--accent-soft:#e6eef6;--red:#b3261e;--red-soft:#fbe9e7;--amber:#a15c00;--amber-soft:#fdf1df;--green:#2e7d32;--green-soft:#e8f3e9;--watch:#6d5a00;--radius:8px;--mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#171716;--panel:#212120;--fg:#ecebe7;--muted:#a3a29c;--line:#3a3936;--accent:#8db6e0;--accent-soft:#25313d;--red:#f2867c;--red-soft:#3b2220;--amber:#f0b45c;--amber-soft:#3a2d18;--green:#7cc583;--green-soft:#1f3322;--watch:#d8c46a}}
+:root[data-theme=dark]{--bg:#171716;--panel:#212120;--fg:#ecebe7;--muted:#a3a29c;--line:#3a3936;--accent:#8db6e0;--accent-soft:#25313d;--red:#f2867c;--red-soft:#3b2220;--amber:#f0b45c;--amber-soft:#3a2d18;--green:#7cc583;--green-soft:#1f3322;--watch:#d8c46a}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+header.top{display:flex;align-items:center;gap:16px;padding:12px 20px;border-bottom:1px solid var(--line);background:var(--panel);position:sticky;top:0;z-index:5;flex-wrap:wrap}
+header.top h1{font-size:16px;margin:0;font-weight:600}
+.tabs{display:flex;gap:4px}
+.tabs button{border:1px solid var(--line);background:transparent;color:var(--fg);padding:6px 14px;border-radius:999px;cursor:pointer;font:inherit}
+.tabs button.on{background:var(--accent);border-color:var(--accent);color:#fff}
+:root[data-theme=dark] .tabs button.on,.dark .tabs button.on{color:#111}
+.spacer{flex:1}
+.btn{border:1px solid var(--line);background:var(--panel);color:var(--fg);padding:6px 12px;border-radius:6px;cursor:pointer;font:inherit}
+.btn:hover{border-color:var(--accent)}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+.btn.small{padding:3px 8px;font-size:12px}
+.btn.link{border:none;background:none;color:var(--accent);padding:2px 4px}
+.btn.danger{color:var(--red)}
+main{max-width:1180px;margin:0 auto;padding:20px}
+.layout{display:grid;grid-template-columns:220px 1fr;gap:20px}
+@media (max-width:820px){.layout{grid-template-columns:1fr}nav.side{position:static!important;display:flex;flex-wrap:wrap;gap:4px}}
+nav.side{position:sticky;top:70px;align-self:start}
+nav.side a{display:block;padding:6px 10px;border-radius:6px;color:var(--fg);text-decoration:none;font-size:13px}
+nav.side a:hover{background:var(--accent-soft)}
+nav.side a .n{display:inline-block;min-width:20px;color:var(--muted)}
+section.card{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:18px;margin-bottom:16px}
+section.card h2{font-size:15px;margin:0 0 4px}
+.help{color:var(--muted);font-size:12.5px;margin:0 0 12px;max-width:80ch}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:10px 14px}
+label.f{display:flex;flex-direction:column;gap:3px;font-size:12px;color:var(--muted)}
+label.f span.t{font-weight:500}
+input,select,textarea{font:inherit;color:var(--fg);background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:5px 8px;min-width:0}
+input[type=checkbox]{width:auto}
+textarea{width:100%;font-family:var(--mono);font-size:12px}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.item{border:1px solid var(--line);border-radius:6px;padding:10px 12px;margin:8px 0;background:var(--bg)}
+.item .head{display:flex;gap:8px;align-items:center;margin-bottom:8px;flex-wrap:wrap}
+.item .head b{font-size:13px}
+table{border-collapse:collapse;width:100%;font-size:12.5px;font-variant-numeric:tabular-nums}
+th{text-align:left;font-weight:600;color:var(--muted);border-bottom:1px solid var(--line);padding:6px 8px;white-space:nowrap}
+td{border-bottom:1px solid var(--line);padding:6px 8px;vertical-align:top}
+td.num,th.num{text-align:right}
+.scroll{overflow-x:auto}
+.chips{display:flex;flex-wrap:wrap;gap:4px}
+.chip{display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border:1px solid var(--line);border-radius:999px;font-size:12px;cursor:pointer;user-select:none;background:var(--panel)}
+.chip.on{background:var(--accent-soft);border-color:var(--accent);color:var(--fg)}
+.cond{display:flex;gap:6px;align-items:center;margin:4px 0;flex-wrap:wrap}
+.cond select,.cond input{font-size:12.5px}
+.msg{padding:8px 12px;border-radius:6px;margin:6px 0;font-size:13px}
+.msg.err{background:var(--red-soft);color:var(--red)}
+.msg.ok{background:var(--green-soft);color:var(--green)}
+.msg.info{background:var(--accent-soft)}
+.pill{display:inline-block;padding:1px 9px;border-radius:999px;font-size:12px;font-weight:600;border:1px solid currentColor;white-space:nowrap}
+.pill.red{color:var(--red);background:var(--red-soft)}
+.pill.amber{color:var(--amber);background:var(--amber-soft)}
+.pill.green{color:var(--green);background:var(--green-soft)}
+.pill.watch{color:var(--watch)}
+.pill.muted{color:var(--muted)}
+.up-bad{color:var(--red)} .down-good{color:var(--green)}
+.kpi{font-family:Georgia,serif;font-size:20px}
+.report h2{font-size:16px;margin:0 0 8px}
+.lede{font-size:15px;max-width:75ch;margin:6px 0 0}
+.sub{color:var(--muted);font-size:12.5px}
+.inc{border-left:4px solid var(--red);padding:12px 14px;background:var(--panel);border-radius:0 var(--radius) var(--radius) 0;border-top:1px solid var(--line);border-right:1px solid var(--line);border-bottom:1px solid var(--line);margin-bottom:12px}
+.inc.uw{border-left-color:var(--amber)}
+.inc h3{margin:0 0 6px;font-size:14.5px}
+.inc ul{margin:4px 0 0;padding-left:18px}
+.inc li{margin:2px 0}
+.cols2{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:12px}
+.bar{height:8px;background:var(--accent);border-radius:4px;display:inline-block;vertical-align:middle}
+details summary{cursor:pointer;color:var(--accent);margin:6px 0}
+.chart{position:relative}
+.chart svg text{fill:var(--muted);font-size:11px}
+.tip{position:absolute;pointer-events:none;background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:6px 8px;font-size:12px;box-shadow:0 2px 8px rgba(0,0,0,.12);white-space:nowrap}
+.hidden{display:none!important}
+code{font-family:var(--mono);font-size:12px;background:var(--bg);padding:1px 4px;border-radius:4px}
+@media print{header.top,nav.side,.noprint{display:none!important}.layout{display:block}body{background:#fff}}
+</style>
+</head>
+<body>
+<header class="top">
+  <h1>Fraud monitoring tool</h1>
+  <div class="tabs"><button id="tabCfg" class="on">1. Configure</button><button id="tabRep">2. Report</button><button id="tabHelp">How it works</button></div>
+  <div class="spacer"></div>
+  <span class="sub" id="status"></span>
+</header>
+<main>
+  <div id="viewCfg"></div>
+  <div id="viewRep" class="hidden"></div>
+  <div id="viewHelp" class="hidden"></div>
+</main>
+
+<script type="application/json" id="exampleConfig">__EXAMPLE_CONFIG__</script>
+<script type="application/json" id="exampleResults">__EXAMPLE_RESULTS__</script>
+<script>
+"use strict";
+// ======================================================================
+// Shared helpers
+// ======================================================================
+const $ = (s, el = document) => el.querySelector(s);
+const h = (tag, attrs = {}, ...kids) => {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v === undefined || v === null || v === false) continue;
+    if (k === "class") e.className = v;
+    else if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
+    else if (k === "value") e.value = v;
+    else e.setAttribute(k, v === true ? "" : v);
+  }
+  for (const k of kids.flat()) { if (k === null || k === undefined || k === false) continue; e.append(k.nodeType ? k : document.createTextNode(String(k))); }
+  return e;
+};
+const clone = (o) => JSON.parse(JSON.stringify(o));
+const setStatus = (t) => { $("#status").textContent = t; if (t) setTimeout(() => { if ($("#status").textContent === t) $("#status").textContent = ""; }, 4000); };
+function download(name, text) {
+  const a = h("a", { href: URL.createObjectURL(new Blob([text], { type: "application/json" })), download: name });
+  document.body.append(a); a.click(); a.remove();
+}
+function pickFile(cb) {
+  const i = h("input", { type: "file", accept: ".json,application/json" });
+  i.addEventListener("change", () => { const f = i.files[0]; if (!f) return; const r = new FileReader(); r.onload = () => { try { cb(JSON.parse(r.result), f.name); } catch (e) { alert("Could not read that file as JSON: " + e.message); } }; r.readAsText(f); });
+  i.click();
+}
+function store(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
+function load(k) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : null; } catch (e) { return null; } }
+
+// ======================================================================
+// CONFIGURE
+// ======================================================================
+const AGGS = [
+  ["count", "Count rows"], ["count_distinct", "Distinct count"], ["sum", "Sum"], ["mean", "Average"],
+  ["median", "Median"], ["min", "Minimum"], ["max", "Maximum"], ["ratio", "Ratio of two metrics"], ["diff", "Difference of two metrics"]];
+const OPS = [
+  ["eq", "="], ["ne", "≠"], ["in", "is one of"], ["not_in", "is not one of"], ["gt", ">"], ["gte", "≥"], ["lt", "<"], ["lte", "≤"],
+  ["is_true", "is true / 1"], ["is_false", "is false / 0"], ["is_null", "is empty"], ["not_null", "is not empty"], ["contains", "contains"],
+  ["col_gte", "≥ column"], ["col_lt", "< column"]];
+const NOVAL = new Set(["is_true", "is_false", "is_null", "not_null"]);
+const FORMATS = [["int", "Whole number"], ["pct", "Percent"], ["num", "Decimal"], ["money", "Money"]];
+const ALERTS = [["none", "No alert (info only)"], ["up", "Alert when it goes up"], ["down", "Alert when it goes down"], ["both", "Alert either way"]];
+const STANDARD_ALIASES = ["APP_ID", "APP_DATE", "PRODUCT", "CHANNEL", "REGION", "DISTRICT", "SHOP_ID", "EMPLOYEE_ID", "SCORE", "DECISION",
+  "LOAN_AMOUNT", "DOWN_PAYMENT_PCT", "CREDIT_LIMIT", "OUTSTANDING", "FPD0", "FPD30", "FPD60", "TRIGGERS", "INV_SENT", "INV_SUSPICIOUS",
+  "INV_CONFIRMED", "PHONE", "DEVICE_ID", "ADDRESS", "SHOP_BLOCK_DATE", "SHOP_BLOCK_TYPE", "BLACKLIST_FLAG", "EMP_SANCTION", "EMP_SANCTION_DATE", "ACCOUNT_BLOCKED"];
+
+function emptyConfig() {
+  return {
+    title: "Weekly fraud report", source: { table: "", format: "table" },
+    columns: Object.fromEntries(STANDARD_ALIASES.map((a) => [a, ""])),
+    time: { date_column: "APP_DATE", week_start: "monday", baseline_weeks: 4, lookback_weeks: 13, report_week: "" },
+    filters: [], triggers: { format: "concat", column: "TRIGGERS", separator: ",", flags: {} }, derived: [],
+    dimensions: [{ name: "Product", columns: ["PRODUCT"] }], metrics: [
+      { id: "apps", label: "Applications", agg: "count", where: [], format: "int", alert: "none" }],
+    alerts: { red_pct: 0.5, amber_pct: 0.15, watch_ratio: 0.7, volume_metric: "apps", min_volume: 30, z_red: 3, z_amber: 2, min_events: 5 },
+    strategy: { dimension: "Product", score_column: "SCORE", approved_where: [], psi_bins: 10, psi_moderate: 0.1, psi_major: 0.25, step_metrics: [], step_threshold_pct: 0.1, step_window_weeks: 2, default_lag_weeks: 6, levers: [] },
+    investigation: { statuses: ["red"], max_segments: 15, drill_columns: [], top_n: 5, cluster_columns: [], cluster_min_count: 3, fraud_flag_column: "", fraud_signal_metrics: [], merge_on: [], history_columns: {}, sample_id_column: "", sample_size: 0, sample_rank_column: "", sample_where: [] },
+    actions: [], incidents: { exposure_metric: "", likelihood_metric: "", contained_weeks: 2, close_weeks: 6 },
+    report: { top_incidents: 3, headline_metrics: [], trend_dimensions: ["Product"], capacity_metrics: [] }
+  };
+}
+function normalise(c) {
+  const d = emptyConfig();
+  const out = Object.assign(d, c || {});
+  for (const k of ["time", "alerts", "strategy", "investigation", "incidents", "report", "triggers", "source"]) out[k] = Object.assign(emptyConfig()[k], (c || {})[k] || {});
+  return out;
+}
+
+let cfg = normalise(load("fraudtool.config") || JSON.parse($("#exampleConfig").textContent));
+let openSection = "s-basics";
+const save = () => { store("fraudtool.config", cfg); };
+
+function columnsKnown() {
+  const s = new Set(Object.keys(cfg.columns));
+  for (const d of cfg.derived) if (d.name) s.add(d.name);
+  s.add("ANY_TRIGGER");
+  if (cfg.triggers.format === "flags") for (const n of Object.keys(cfg.triggers.flags || {})) s.add("TRG__" + n.replace(/[^A-Za-z0-9]/g, "_"));
+  return [...s];
+}
+function metricIds(excludeId) {
+  const ids = cfg.metrics.map((m) => m.id).filter((x) => x && x !== excludeId);
+  ids.push("trg_any_n");
+  for (const lv of cfg.strategy.levers || []) for (const k of ["mean", "edge_share"]) ids.push(`lever_${lv.name}_${k}`);
+  return [...new Set(ids)];
+}
+
+// --- small form controls bound to an object key ---
+function inp(obj, key, opts = {}) {
+  const type = opts.type || "text";
+  const el = h("input", { type, value: obj[key] ?? "", placeholder: opts.ph || "", step: opts.step, min: opts.min, style: opts.style });
+  el.addEventListener("input", () => {
+    let v = el.value;
+    if (type === "number") v = v === "" ? "" : Number(v);
+    obj[key] = v; save(); if (opts.onchange) opts.onchange(v);
+  });
+  return el;
+}
+function sel(obj, key, options, opts = {}) {
+  const el = h("select", { style: opts.style });
+  const list = options.map((o) => (Array.isArray(o) ? o : [o, o]));
+  if (opts.blank !== false) el.append(h("option", { value: "" }, opts.blankLabel || "—"));
+  for (const [v, t] of list) el.append(h("option", { value: v }, t));
+  if (opts.blank === false && (obj[key] === undefined || obj[key] === "") && list.length) obj[key] = list[0][0];
+  if (obj[key] && !list.some(([v]) => v === obj[key])) el.append(h("option", { value: obj[key] }, obj[key] + " (not defined)"));
+  el.value = obj[key] ?? "";
+  el.addEventListener("change", () => { obj[key] = el.value; save(); if (opts.rerender) render(); if (opts.onchange) opts.onchange(el.value); });
+  return el;
+}
+function field(label, control, help) {
+  return h("label", { class: "f" }, h("span", { class: "t" }, label), control, help ? h("span", {}, help) : null);
+}
+function chips(arr, options, onchange) {
+  const box = h("div", { class: "chips" });
+  for (const o of options) {
+    const c = h("span", { class: "chip" + (arr.includes(o) ? " on" : "") }, o);
+    c.addEventListener("click", () => {
+      const i = arr.indexOf(o); if (i >= 0) arr.splice(i, 1); else arr.push(o);
+      c.classList.toggle("on"); save(); if (onchange) onchange();
+    });
+    box.append(c);
+  }
+  for (const v of arr.filter((x) => !options.includes(x))) box.append(h("span", { class: "chip on", title: "not defined any more" }, v + " ⚠"));
+  return box;
+}
+function conditions(list, title = "Conditions") {
+  const wrap = h("div", {});
+  const draw = () => {
+    wrap.replaceChildren();
+    if (!list.length) wrap.append(h("div", { class: "sub" }, "No conditions: all rows."));
+    list.forEach((c, i) => {
+      const valIn = h("input", { value: Array.isArray(c.values) ? c.values.join(", ") : (c.values ?? ""), placeholder: "value(s), comma separated", style: "min-width:160px;flex:1" });
+      valIn.addEventListener("input", () => {
+        const raw = valIn.value;
+        c.values = ["in", "not_in"].includes(c.op) ? raw.split(",").map((x) => x.trim()).filter(Boolean).map(autoNum) : [autoNum(raw.trim())];
+        save();
+      });
+      const opSel = sel(c, "op", OPS, { blank: false, onchange: () => draw() });
+      wrap.append(h("div", { class: "cond" },
+        sel(c, "column", columnsKnown(), { blankLabel: "column…" }), opSel, NOVAL.has(c.op) ? null : valIn,
+        h("button", { class: "btn small link danger", onclick: () => { list.splice(i, 1); save(); draw(); } }, "remove")));
+    });
+    wrap.append(h("button", { class: "btn small", onclick: () => { list.push({ column: "", op: "eq", values: [] }); save(); draw(); } }, "+ " + title.toLowerCase().replace(/s$/, "")));
+  };
+  draw();
+  return wrap;
+}
+function autoNum(v) { return v !== "" && !isNaN(Number(v)) && /^-?\d+(\.\d+)?$/.test(v) ? Number(v) : v; }
+function listEditor(arr, makeNew, drawItem, addLabel) {
+  const wrap = h("div", {});
+  const draw = () => {
+    wrap.replaceChildren();
+    arr.forEach((it, i) => {
+      const box = h("div", { class: "item" });
+      const tools = h("span", { class: "row" },
+        h("button", { class: "btn small link", title: "Move up", onclick: () => { if (i > 0) { [arr[i - 1], arr[i]] = [arr[i], arr[i - 1]]; save(); draw(); } } }, "↑"),
+        h("button", { class: "btn small link", title: "Copy", onclick: () => { const c = clone(it); if (c.id) c.id += "_copy"; if (c.name) c.name += " copy"; arr.splice(i + 1, 0, c); save(); draw(); } }, "copy"),
+        h("button", { class: "btn small link danger", onclick: () => { arr.splice(i, 1); save(); draw(); } }, "remove"));
+      drawItem(box, it, tools, draw);
+      wrap.append(box);
+    });
+    wrap.append(h("button", { class: "btn", onclick: () => { arr.push(makeNew()); save(); draw(); } }, addLabel));
+  };
+  draw();
+  return wrap;
+}
+
+const SECTIONS = [
+  ["s-basics", "Basics", drawBasics],
+  ["s-columns", "Columns", drawColumns],
+  ["s-time", "Time and weeks", drawTime],
+  ["s-filters", "Filters", drawFilters],
+  ["s-triggers", "Triggers", drawTriggers],
+  ["s-derived", "Derived columns", drawDerived],
+  ["s-dims", "Segments", drawDims],
+  ["s-metrics", "Metrics", drawMetrics],
+  ["s-alerts", "Alert rules", drawAlerts],
+  ["s-strategy", "Underwriting changes", drawStrategy],
+  ["s-inv", "Investigation", drawInvestigation],
+  ["s-actions", "Actions", drawActions],
+  ["s-inc", "Incidents and report", drawIncidents],
+  ["s-export", "Check and save", drawExport],
+];
+
+function render() {
+  const v = $("#viewCfg");
+  const y = window.scrollY;
+  v.replaceChildren();
+  const nav = h("nav", { class: "side noprint" }, SECTIONS.map(([id, t], i) => h("a", { href: "#" + id }, h("span", { class: "n" }, i + 1), t)));
+  const body = h("div", {});
+  body.append(h("div", { class: "row noprint", style: "margin-bottom:12px" },
+    h("button", { class: "btn", onclick: () => pickFile((j) => { cfg = normalise(j); save(); render(); setStatus("Config loaded"); }) }, "Open config file"),
+    h("button", { class: "btn primary", onclick: () => exportConfig() }, "Save config file"),
+    h("button", { class: "btn", onclick: () => { if (confirm("Replace the current config with the dummy-data example?")) { cfg = normalise(JSON.parse($("#exampleConfig").textContent)); save(); render(); } } }, "Load example"),
+    h("button", { class: "btn", onclick: () => { if (confirm("Start from an empty config? The current one is lost unless you saved it.")) { cfg = emptyConfig(); save(); render(); } } }, "Start empty")));
+  SECTIONS.forEach(([id, t, fn], i) => {
+    const sec = h("section", { class: "card", id }, h("h2", {}, `${i + 1}. ${t}`));
+    fn(sec);
+    body.append(sec);
+  });
+  v.append(h("div", { class: "layout" }, nav, body));
+  window.scrollTo(0, y);
+}
+
+function drawBasics(s) {
+  s.append(h("p", { class: "help" }, "Where the data lives. The engine reads one table with one row per application. Real names only live in this file, which stays inside your environment."));
+  s.append(h("div", { class: "grid" },
+    field("Report title", inp(cfg, "title")),
+    field("Table or path", inp(cfg.source, "table", { ph: "database.table or /path/to/data" })),
+    field("Format", sel(cfg.source, "format", [["table", "Spark / Hive table"], ["parquet", "Parquet files"], ["csv", "CSV with header"], ["delta", "Delta"]], { blank: false }))));
+}
+
+function drawColumns(s) {
+  s.append(h("p", { class: "help" }, "Give each column a fixed name (left) and type the real column name next to it (right). Everything else in this config uses only the fixed names. Leave out what you don't have: remove the row."));
+  const tb = h("tbody");
+  const drawRows = () => {
+    tb.replaceChildren();
+    for (const [alias, real] of Object.entries(cfg.columns)) {
+      const a = h("input", { value: alias, style: "width:100%" });
+      a.addEventListener("change", () => {
+        const nv = a.value.trim().toUpperCase().replace(/[^A-Z0-9_]/g, "_");
+        if (!nv || nv === alias) { a.value = alias; return; }
+        if (cfg.columns[nv] !== undefined) { alert("That name is already used."); a.value = alias; return; }
+        const entries = Object.entries(cfg.columns).map(([k, v]) => (k === alias ? [nv, v] : [k, v]));
+        cfg.columns = Object.fromEntries(entries); save(); render();
+      });
+      const r = h("input", { value: real, placeholder: "real column name", style: "width:100%" });
+      r.addEventListener("input", () => { cfg.columns[alias] = r.value.trim(); save(); });
+      tb.append(h("tr", {}, h("td", {}, a), h("td", {}, r), h("td", {}, h("button", { class: "btn small link danger", onclick: () => { delete cfg.columns[alias]; save(); render(); } }, "remove"))));
+    }
+  };
+  drawRows();
+  s.append(h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Fixed name (used in config)"), h("th", {}, "Real column in your table"), h("th", {}))), tb));
+  const newIn = h("input", { placeholder: "NEW_COLUMN_NAME" });
+  s.append(h("div", { class: "row", style: "margin-top:8px" }, newIn,
+    h("button", { class: "btn", onclick: () => { const n = newIn.value.trim().toUpperCase().replace(/[^A-Z0-9_]/g, "_"); if (!n) return; if (cfg.columns[n] === undefined) cfg.columns[n] = ""; save(); render(); } }, "+ add column"),
+    h("button", { class: "btn", onclick: () => { for (const a of STANDARD_ALIASES) if (cfg.columns[a] === undefined) cfg.columns[a] = ""; save(); render(); } }, "Add the standard list")));
+}
+
+function drawTime(s) {
+  s.append(h("p", { class: "help" }, "Weeks are built from the application date. Each segment is compared with its own average over the baseline weeks just before the report week. Leave the report week empty to use the latest complete week."));
+  s.append(h("div", { class: "grid" },
+    field("Date column", sel(cfg.time, "date_column", columnsKnown())),
+    field("Week starts on", sel(cfg.time, "week_start", [["monday", "Monday"], ["sunday", "Sunday"]], { blank: false })),
+    field("Baseline weeks", inp(cfg.time, "baseline_weeks", { type: "number", min: 1 })),
+    field("Weeks of data to load", inp(cfg.time, "lookback_weeks", { type: "number", min: 2 }), "Empty = all"),
+    field("Report week", inp(cfg.time, "report_week", { type: "date" }), "Any date in the week. Empty = latest complete week")),
+    h("p", { class: "help", style: "margin-top:10px" }, "To look back at a past week, for example a spike two months ago, either set the report week here and save a copy of the config, or keep this empty and pass the date when you run: ", h("code", {}, 'fe.run("fraud_config.json", spark, out_path="review.json", report_week="2026-10-14")'), ". That week is judged against the baseline weeks just before it, and the incident history is not changed."));
+}
+
+function drawFilters(s) {
+  s.append(h("p", { class: "help" }, "Rows to keep before anything is computed, for example one product or one region. All conditions must hold."));
+  s.append(conditions(cfg.filters, "Filters"));
+}
+
+function drawTriggers(s) {
+  s.append(h("p", { class: "help" }, "Post-approval triggers on each application. Either one column listing the hits (\"A,B\"), or one 0/1 column per trigger. The engine turns both into the same thing: a 0/1 column per trigger plus ANY_TRIGGER, and the metric trg_any_n (applications hitting any trigger)."));
+  const t = cfg.triggers;
+  const box = h("div", {});
+  const draw = () => {
+    box.replaceChildren(h("div", { class: "grid" }, field("Format", sel(t, "format", [["concat", "One column listing hits"], ["flags", "One 0/1 column per trigger"], ["none", "No trigger data"]], { blank: false, onchange: draw }))));
+    if (t.format === "concat") {
+      box.append(h("div", { class: "grid", style: "margin-top:10px" }, field("Column with the list", sel(t, "column", Object.keys(cfg.columns))), field("Separator", inp(t, "separator", { style: "width:60px" }))));
+    } else if (t.format === "flags") {
+      t.flags = t.flags || {};
+      const tb = h("tbody");
+      for (const [name, real] of Object.entries(t.flags)) {
+        const r = h("input", { value: real, placeholder: "real 0/1 column" }); r.addEventListener("input", () => { t.flags[name] = r.value.trim(); save(); });
+        tb.append(h("tr", {}, h("td", {}, name), h("td", {}, r), h("td", {}, h("button", { class: "btn small link danger", onclick: () => { delete t.flags[name]; save(); draw(); } }, "remove"))));
+      }
+      const n = h("input", { placeholder: "trigger name" });
+      box.append(h("table", { style: "margin-top:10px" }, h("thead", {}, h("tr", {}, h("th", {}, "Trigger name"), h("th", {}, "Real flag column"), h("th", {}))), tb),
+        h("div", { class: "row", style: "margin-top:6px" }, n, h("button", { class: "btn small", onclick: () => { if (n.value.trim()) { t.flags[n.value.trim()] = ""; save(); draw(); } } }, "+ add trigger")));
+    }
+  };
+  draw();
+  s.append(box);
+}
+
+function drawDerived(s) {
+  s.append(h("p", { class: "help" }, "New columns built from existing ones, used by metrics and segments. Examples: APPROVED from the decision, FRAUD_SIGNAL = suspicious or confirmed, SHARED_PHONE = phone used by 3 or more applications, a score band."));
+  const types = [["condition", "Flag: conditions hold"], ["shared", "Flag: value shared by many applications"], ["shared_count", "Count: applications sharing the value"], ["bucket", "Band: cut a number into ranges"], ["days_between", "Days between two dates"]];
+  s.append(listEditor(cfg.derived, () => ({ name: "NEW_FLAG", type: "condition", logic: "all", where: [] }), (box, d, tools, redraw) => {
+    const body = h("div", {});
+    const drawBody = () => {
+      body.replaceChildren();
+      if (d.type === "condition") {
+        d.where = d.where || [];
+        body.append(h("div", { class: "row" }, "Rows where", sel(d, "logic", [["all", "all"], ["any", "any"]], { blank: false }), "of these hold:"), conditions(d.where));
+      } else if (d.type === "shared" || d.type === "shared_count") {
+        body.append(h("div", { class: "grid" }, field("Identifier column", sel(d, "column", columnsKnown())), d.type === "shared" ? field("Shared when used by at least", inp(d, "min_count", { type: "number", min: 2 })) : null));
+      } else if (d.type === "bucket") {
+        const e = h("input", { value: (d.edges || []).join(", "), placeholder: "e.g. 500, 550, 600, 650" });
+        e.addEventListener("input", () => { d.edges = e.value.split(",").map((x) => Number(x.trim())).filter((x) => !isNaN(x)); save(); });
+        const l = h("input", { value: (d.labels || []).join(", "), placeholder: "optional labels, one more than edges" });
+        l.addEventListener("input", () => { d.labels = l.value.split(",").map((x) => x.trim()).filter(Boolean); save(); });
+        body.append(h("div", { class: "grid" }, field("Number column", sel(d, "column", columnsKnown())), field("Cut points", e), field("Labels", l)));
+      } else if (d.type === "days_between") {
+        body.append(h("div", { class: "grid" }, field("From date", sel(d, "start", columnsKnown())), field("To date", sel(d, "end", columnsKnown()))));
+      }
+    };
+    const name = inp(d, "name", { style: "font-weight:600;width:200px" });
+    name.addEventListener("change", () => { d.name = d.name.trim().toUpperCase().replace(/[^A-Z0-9_]/g, "_"); save(); render(); });
+    box.append(h("div", { class: "head" }, name, sel(d, "type", types, { blank: false, onchange: drawBody }), h("span", { class: "spacer" }), tools), body);
+    drawBody();
+  }, "+ add derived column"));
+}
+
+function drawDims(s) {
+  s.append(h("p", { class: "help" }, "Segments are the slices each metric is computed for. One segment level per row: Product alone, Product × Shop, Product × Region… The first one is the top-level view of the report."));
+  s.append(listEditor(cfg.dimensions, () => ({ name: "New segment", columns: [] }), (box, d, tools) => {
+    d.columns = d.columns || [];
+    box.append(h("div", { class: "head" }, inp(d, "name", { style: "font-weight:600" }), h("label", { class: "row sub" }, (() => { const c = h("input", { type: "checkbox" }); c.checked = d.drop_nulls !== false; c.addEventListener("change", () => { d.drop_nulls = c.checked; save(); }); return c; })(), "skip rows where these are empty"), h("span", { class: "spacer" }), tools),
+      h("div", { class: "sub" }, "Columns (click to add or remove, in order):"), chips(d.columns, columnsKnown()));
+  }, "+ add segment level"));
+}
+
+function drawMetrics(s) {
+  s.append(h("p", { class: "help" }, "Every number the report shows. Build simple ones first (counts, sums, distinct counts, averages, each with optional conditions), then ratios and differences of those. Choose which direction should raise an alert."));
+  s.append(listEditor(cfg.metrics, () => ({ id: "new_metric", label: "New metric", agg: "count", where: [], format: "int", alert: "none" }), (box, m, tools) => {
+    const body = h("div", {});
+    const drawBody = () => {
+      body.replaceChildren();
+      const g = h("div", { class: "grid" });
+      g.append(field("Label in the report", inp(m, "label")));
+      g.append(field("How to calculate", sel(m, "agg", AGGS, { blank: false, onchange: drawBody })));
+      if (["count_distinct", "sum", "mean", "median", "min", "max"].includes(m.agg)) g.append(field("Of column", sel(m, "column", columnsKnown())));
+      if (m.agg === "ratio") { g.append(field("Numerator (metric)", sel(m, "numerator", metricIds(m.id)))); g.append(field("Denominator (metric)", sel(m, "denominator", metricIds(m.id)))); }
+      if (m.agg === "diff") { g.append(field("Metric", sel(m, "left", metricIds(m.id)))); g.append(field("Minus metric", sel(m, "right", metricIds(m.id)))); }
+      g.append(field("Show as", sel(m, "format", FORMATS, { blank: false })));
+      g.append(field("Alert", sel(m, "alert", ALERTS, { blank: false, onchange: drawBody })));
+      if (m.alert && m.alert !== "none") {
+        g.append(field("Ignore moves smaller than", inp(m, "min_abs", { type: "number", step: "any", ph: "e.g. 0.005 = 0.5 pp" })));
+        g.append(field("Red at change of (override)", inp(m, "red_pct", { type: "number", step: "any", ph: "default " + cfg.alerts.red_pct })));
+        g.append(field("Amber at change of (override)", inp(m, "amber_pct", { type: "number", step: "any", ph: "default " + cfg.alerts.amber_pct })));
+      }
+      g.append(field("Needs days to mature", inp(m, "maturity_days", { type: "number", min: 0, ph: "e.g. 45 for FPD30" }), "Recent weeks are left blank"));
+      body.append(g);
+      if (!["ratio", "diff"].includes(m.agg)) {
+        m.where = m.where || [];
+        body.append(h("div", { style: "margin-top:8px" }, h("div", { class: "row sub" }, "Only rows where", sel(m, "logic", [["all", "all"], ["any", "any"]], { blank: false }), "of these hold:"), conditions(m.where)));
+      }
+    };
+    const id = inp(m, "id", { style: "font-family:var(--mono);font-weight:600;width:180px" });
+    id.addEventListener("change", () => { m.id = m.id.trim().toLowerCase().replace(/[^a-z0-9_]/g, "_"); save(); render(); });
+    box.append(h("div", { class: "head" }, id, h("span", { class: "sub" }, AGGS.find((a) => a[0] === m.agg)?.[1] || ""), h("span", { class: "spacer" }), tools), body);
+    drawBody();
+  }, "+ add metric"));
+}
+
+function drawAlerts(s) {
+  const a = cfg.alerts;
+  s.append(h("p", { class: "help" }, "Status rules for every metric that has an alert. A change is measured against the segment's own baseline. Red or amber also needs the move to be too big to be noise for that volume (z-score), and enough cases behind a rate."));
+  s.append(h("div", { class: "grid" },
+    field("Red at change of", inp(a, "red_pct", { type: "number", step: "any" }), "0.5 = +50% vs baseline"),
+    field("Amber at change of", inp(a, "amber_pct", { type: "number", step: "any" })),
+    field("Watch list from", inp(a, "watch_ratio", { type: "number", step: "any" }), "share of the amber line"),
+    field("Volume metric", sel(a, "volume_metric", metricIds())),
+    field("Skip segments with volume under", inp(a, "min_volume", { type: "number" })),
+    field("z-score for red", inp(a, "z_red", { type: "number", step: "any" })),
+    field("z-score for amber", inp(a, "z_amber", { type: "number", step: "any" })),
+    field("Minimum cases behind a rate", inp(a, "min_events", { type: "number" }))));
+}
+
+function drawStrategy(s) {
+  const st = cfg.strategy;
+  s.append(h("p", { class: "help" }, "Underwriting doesn't announce its changes, so the engine infers them: score mix shift (PSI) for applicants and approved customers, and step changes in chosen metrics and product terms. Product terms (levers) are watched as an average and as the share of loans sitting at the edge, such as the minimum down payment or the maximum limit."));
+  s.append(h("div", { class: "grid" },
+    field("Check at segment level", sel(st, "dimension", cfg.dimensions.map((d) => d.name))),
+    field("Score column", sel(st, "score_column", columnsKnown())),
+    field("PSI bins", inp(st, "psi_bins", { type: "number" })),
+    field("PSI moderate from", inp(st, "psi_moderate", { type: "number", step: "any" })),
+    field("PSI major from", inp(st, "psi_major", { type: "number", step: "any" })),
+    field("Step size to log", inp(st, "step_threshold_pct", { type: "number", step: "any" }), "0.1 = 10% jump"),
+    field("Weeks each side of a step", inp(st, "step_window_weeks", { type: "number" })),
+    field("Count steps from the last N weeks", inp(st, "default_lag_weeks", { type: "number" }), "plus the baseline weeks")));
+  st.approved_where = st.approved_where || []; st.step_metrics = st.step_metrics || []; st.levers = st.levers || [];
+  s.append(h("div", { style: "margin-top:10px" }, h("div", { class: "sub" }, "Approved population (for PSI of approved customers):"), conditions(st.approved_where)));
+  s.append(h("div", { style: "margin-top:10px" }, h("div", { class: "sub" }, "Metrics to watch for step changes:"), chips(st.step_metrics, cfg.metrics.map((m) => m.id))));
+  s.append(h("h3", { style: "font-size:13px;margin:14px 0 4px" }, "Product terms (levers)"));
+  s.append(listEditor(st.levers, () => ({ name: "New lever", column: "", edge: "min", where: [] }), (box, lv, tools) => {
+    lv.where = lv.where || [];
+    box.append(h("div", { class: "head" }, inp(lv, "name", { style: "font-weight:600" }), h("span", { class: "spacer" }), tools),
+      h("div", { class: "grid" }, field("Column", sel(lv, "column", columnsKnown())), field("Edge to watch", sel(lv, "edge", [["min", "Minimum (e.g. down payment)"], ["max", "Maximum (e.g. limit)"]], { blank: false })),
+        field("Edge value", inp(lv, "edge_value", { type: "number", step: "any", ph: "empty = lowest/highest seen" })), field("Tolerance", inp(lv, "tolerance", { type: "number", step: "any" }))),
+      h("div", { class: "sub", style: "margin-top:6px" }, "Applies to rows where (e.g. product = consumer durable):"), conditions(lv.where));
+  }, "+ add lever"));
+}
+
+function drawInvestigation(s) {
+  const iv = cfg.investigation;
+  for (const k of ["statuses", "drill_columns", "cluster_columns", "fraud_signal_metrics", "merge_on", "sample_where"]) iv[k] = iv[k] || [];
+  iv.history_columns = iv.history_columns || {};
+  s.append(h("p", { class: "help" }, "Only flagged segments are investigated. For each one the engine finds where the increase is concentrated, looks for clusters of shared identifiers, lists the triggers that grew, and checks past blocks or sanctions on the shops and staff involved. Suspicious and confirmed results can be combined into one fraud signal (a derived column)."));
+  s.append(h("div", { class: "grid" },
+    field("Investigate segments that are", chips(iv.statuses, ["red", "amber"])),
+    field("At most this many segments", inp(iv, "max_segments", { type: "number" })),
+    field("Top entries per drill-down", inp(iv, "top_n", { type: "number" })),
+    field("Fraud signal column", sel(iv, "fraud_flag_column", columnsKnown())),
+    field("Cluster when shared by at least", inp(iv, "cluster_min_count", { type: "number" }))));
+  s.append(h("div", { style: "margin-top:10px" }, h("div", { class: "sub" }, "Drill down by:"), chips(iv.drill_columns, columnsKnown())));
+  s.append(h("div", { style: "margin-top:10px" }, h("div", { class: "sub" }, "Look for clusters of shared:"), chips(iv.cluster_columns, columnsKnown())));
+  s.append(h("div", { style: "margin-top:10px" }, h("div", { class: "sub" }, "Metrics that point to fraud (used to tell fraud apart from underwriting changes):"), chips(iv.fraud_signal_metrics, cfg.metrics.map((m) => m.id))));
+  s.append(h("div", { style: "margin-top:10px" }, h("div", { class: "sub" }, "Merge flagged segments into one incident when they share:"), chips(iv.merge_on, columnsKnown())));
+  const hb = h("div", { style: "margin-top:10px" });
+  const drawH = () => {
+    hb.replaceChildren(h("div", { class: "sub" }, "History to show for drilled entities (e.g. SHOP_ID → block date and type):"));
+    for (const k of Object.keys(iv.history_columns)) {
+      hb.append(h("div", { class: "item" }, h("div", { class: "head" }, h("b", {}, k), h("span", { class: "spacer" }), h("button", { class: "btn small link danger", onclick: () => { delete iv.history_columns[k]; save(); drawH(); } }, "remove")), chips(iv.history_columns[k], columnsKnown())));
+    }
+    const pick = { v: "" };
+    hb.append(h("div", { class: "row" }, sel(pick, "v", iv.drill_columns, { blankLabel: "entity column…" }), h("button", { class: "btn small", onclick: () => { if (pick.v && !iv.history_columns[pick.v]) { iv.history_columns[pick.v] = []; save(); drawH(); } } }, "+ add")));
+  };
+  drawH(); s.append(hb);
+  s.append(h("h3", { style: "font-size:13px;margin:14px 0 4px" }, "Sample for the investigation team (restricted file)"));
+  s.append(h("p", { class: "help" }, "Optional. Application ids go to a separate CSV, never into the results or the report."));
+  s.append(h("div", { class: "grid" }, field("Id column", sel(iv, "sample_id_column", columnsKnown())), field("Sample size", inp(iv, "sample_size", { type: "number" })), field("Rank by (highest first)", sel(iv, "sample_rank_column", columnsKnown()))));
+  s.append(h("div", { class: "sub", style: "margin-top:6px" }, "Only rows where:"), conditions(iv.sample_where));
+}
+
+function drawActions(s) {
+  s.append(h("p", { class: "help" }, "Past actions, read from columns on each application (block date and type, sanction date and type). For each action the engine compares the chosen metric in the weeks before and after, by action type (full block vs random 50%, yellow vs red card). With a neighbour column it also checks whether volume moved to nearby shops after a block."));
+  s.append(listEditor(cfg.actions, () => ({ name: "New action", entity_column: "", date_column: "", type_column: "", metric: "", window_weeks: 4 }), (box, a, tools) => {
+    box.append(h("div", { class: "head" }, inp(a, "name", { style: "font-weight:600" }), h("span", { class: "spacer" }), tools),
+      h("div", { class: "grid" },
+        field("Entity (who was acted on)", sel(a, "entity_column", columnsKnown())),
+        field("Action date column", sel(a, "date_column", columnsKnown())),
+        field("Action type column", sel(a, "type_column", columnsKnown())),
+        field("Judge by metric", sel(a, "metric", cfg.metrics.map((m) => m.id))),
+        field("Weeks before and after", inp(a, "window_weeks", { type: "number" })),
+        field("Neighbour column (displacement)", sel(a, "neighbor_column", columnsKnown()))));
+  }, "+ add action type"));
+}
+
+function drawIncidents(s) {
+  const ic = cfg.incidents, rp = cfg.report;
+  for (const k of ["headline_metrics", "trend_dimensions", "capacity_metrics"]) rp[k] = rp[k] || [];
+  s.append(h("p", { class: "help" }, "Incidents are ranked by expected loss: exposure × likelihood, weighted up when volume is growing. Status: new, ongoing, contained after quiet weeks, closed once quiet long enough for later defaults to mature. Keep the report short: only the top incidents appear in full."));
+  s.append(h("div", { class: "grid" },
+    field("Exposure metric", sel(ic, "exposure_metric", metricIds())),
+    field("Likelihood metric", sel(ic, "likelihood_metric", metricIds())),
+    field("Contained after quiet weeks", inp(ic, "contained_weeks", { type: "number" })),
+    field("Closed after quiet weeks", inp(ic, "close_weeks", { type: "number" }), "set to when FPD30 has matured"),
+    field("Incidents shown in full", inp(rp, "top_incidents", { type: "number" }))));
+  s.append(h("div", { style: "margin-top:10px" }, h("div", { class: "sub" }, "Headline metrics on the first page:"), chips(rp.headline_metrics, metricIds())));
+  s.append(h("div", { style: "margin-top:10px" }, h("div", { class: "sub" }, "Capacity line (e.g. trigger hits, sent, unchecked):"), chips(rp.capacity_metrics, metricIds())));
+  s.append(h("div", { style: "margin-top:10px" }, h("div", { class: "sub" }, "Trends kept for these segment levels:"), chips(rp.trend_dimensions, cfg.dimensions.map((d) => d.name))));
+}
+
+function validate() {
+  const errs = [], warns = [];
+  const known = new Set(columnsKnown());
+  const isKnown = (c) => known.has(c) || /^TRG__|^LEVER_EDGE__/.test(c);
+  for (const [a, r] of Object.entries(cfg.columns)) if (!r) warns.push(`Column ${a} has no real name. Fill it in or remove the row.`);
+  if (!cfg.source.table) errs.push("Basics: the table or path is empty.");
+  if (!cfg.time.date_column) errs.push("Time: choose the date column.");
+  const ids = cfg.metrics.map((m) => m.id);
+  const dup = ids.filter((x, i) => ids.indexOf(x) !== i);
+  if (dup.length) errs.push("Metrics: duplicate ids " + [...new Set(dup)].join(", "));
+  const all = new Set(metricIds());
+  for (const m of cfg.metrics) {
+    if (["count_distinct", "sum", "mean", "median", "min", "max"].includes(m.agg) && !m.column) errs.push(`Metric ${m.id}: choose a column.`);
+    if (m.column && !isKnown(m.column)) errs.push(`Metric ${m.id}: column ${m.column} is not defined.`);
+    if (m.agg === "ratio" && (!all.has(m.numerator) || !all.has(m.denominator))) errs.push(`Metric ${m.id}: choose numerator and denominator metrics.`);
+    if (m.agg === "diff" && (!all.has(m.left) || !all.has(m.right))) errs.push(`Metric ${m.id}: choose both metrics.`);
+    for (const c of m.where || []) if (!isKnown(c.column)) errs.push(`Metric ${m.id}: condition column "${c.column || "(empty)"}" is not defined.`);
+  }
+  for (const d of cfg.dimensions) for (const c of d.columns || []) if (!isKnown(c)) errs.push(`Segment ${d.name}: column ${c} is not defined.`);
+  for (const d of cfg.derived) for (const c of d.where || []) if (!isKnown(c.column)) errs.push(`Derived ${d.name}: condition column "${c.column || "(empty)"}" is not defined.`);
+  for (const c of cfg.filters) if (!isKnown(c.column)) errs.push(`Filter: column "${c.column || "(empty)"}" is not defined.`);
+  if (!cfg.metrics.some((m) => m.alert && m.alert !== "none")) warns.push("No metric has an alert, so nothing will turn red.");
+  if (cfg.triggers.format === "concat" && !cfg.triggers.column) errs.push("Triggers: choose the column with the list.");
+  return { errs, warns };
+}
+
+function exportConfig() {
+  const { errs } = validate();
+  if (errs.length && !confirm(`The config has ${errs.length} problem(s). Save anyway?`)) return;
+  download("fraud_config.json", JSON.stringify(cfg, null, 1));
+  setStatus("Config saved");
+}
+
+function drawExport(s) {
+  const out = h("div", {});
+  const run = () => {
+    const { errs, warns } = validate();
+    out.replaceChildren();
+    if (!errs.length) out.append(h("div", { class: "msg ok" }, "No blocking problems."));
+    errs.forEach((e) => out.append(h("div", { class: "msg err" }, e)));
+    warns.forEach((e) => out.append(h("div", { class: "msg info" }, e)));
+  };
+  run();
+  s.append(h("p", { class: "help" }, "Save the config, then run it in Python with your Spark session:"),
+    h("pre", {}, h("code", {}, `import fraud_engine as fe\nresults = fe.run("fraud_config.json", spark,\n                 out_path="fraud_results.json",\n                 history_path="incident_history.json")`)),
+    h("p", { class: "help" }, "Then open fraud_results.json in the Report tab."),
+    h("div", { class: "row" }, h("button", { class: "btn", onclick: run }, "Check again"), h("button", { class: "btn primary", onclick: exportConfig }, "Save config file")), out);
+  const pre = h("textarea", { rows: 12, readonly: true });
+  pre.value = JSON.stringify(cfg, null, 1);
+  s.append(h("details", {}, h("summary", {}, "Show the config as JSON"), pre));
+}
+
+// ======================================================================
+// REPORT
+// ======================================================================
+let R = null;
+const fmtMoney = (v) => { const a = Math.abs(v); if (a >= 1e9) return (v / 1e9).toFixed(1) + "B"; if (a >= 1e6) return (v / 1e6).toFixed(1) + "M"; if (a >= 1e3) return (v / 1e3).toFixed(0) + "K"; return v.toFixed(0); };
+function fmt(v, f) {
+  if (v === null || v === undefined || Number.isNaN(v)) return "—";
+  if (f === "pct") return (v * 100).toFixed(v < 0.1 && v > -0.1 ? 2 : 1) + "%";
+  if (f === "money") return fmtMoney(v);
+  if (f === "num") return Math.abs(v) >= 1e4 ? fmtMoney(v) : v.toFixed(2);
+  return Math.round(v).toLocaleString("en-US");
+}
+function fmtChange(ev, m) {
+  if (!ev || ev.change_abs === null || ev.change_abs === undefined) return "";
+  if (m?.format === "pct") { const pp = ev.change_abs * 100; return (pp >= 0 ? "+" : "") + pp.toFixed(1) + " pp"; }
+  if (ev.change_pct === null || ev.change_pct === undefined) return "";
+  return (ev.change_pct >= 0 ? "+" : "") + (ev.change_pct * 100).toFixed(0) + "%";
+}
+const pill = (st) => h("span", { class: "pill " + ({ red: "red", amber: "amber", green: "green", watch: "watch" }[st] || "muted") }, st || "—");
+function weekRange(w) { const d = new Date(w + "T00:00:00Z"); const e = new Date(d.getTime() + 6 * 864e5); const f = (x) => x.toISOString().slice(0, 10); return `${f(d)} to ${f(e)}`; }
+
+function renderReport() {
+  const v = $("#viewRep");
+  v.replaceChildren();
+  const bar = h("div", { class: "row noprint", style: "margin-bottom:12px" },
+    h("button", { class: "btn primary", onclick: () => pickFile((j, n) => { R = j; store("fraudtool.results.name", n); renderReport(); setStatus("Results loaded: " + n); }) }, "Open results file"),
+    h("button", { class: "btn", onclick: () => { R = JSON.parse($("#exampleResults").textContent); renderReport(); } }, "Show dummy-data example"),
+    h("button", { class: "btn", onclick: () => window.print() }, "Print / PDF"));
+  v.append(bar);
+  if (!R) { v.append(h("section", { class: "card" }, h("p", {}, "Open the results file written by fraud_engine.run(), or look at the dummy-data example."))); return; }
+  const M = Object.fromEntries(R.metrics.map((m) => [m.id, m]));
+  const ev = R.evaluation || [];
+  const evIdx = new Map(ev.map((e) => [e.dimension + "\u0001" + e.segment + "\u0001" + e.metric, e]));
+  const getEv = (d, s, m) => evIdx.get(d + "\u0001" + s + "\u0001" + m);
+  const topDim = R.dimensions[0].name;
+  const segStat = R.segment_status || [];
+  const topSegs = segStat.filter((s) => s.dimension === topDim);
+  const allTopSegs = [...new Set(ev.filter((e) => e.dimension === topDim).map((e) => e.segment))];
+  const statusOf = (seg) => (topSegs.find((s) => s.segment === seg) || {}).status || "green";
+  const head = (R.report?.headline_metrics || []).filter((m) => M[m]);
+  const nRed = allTopSegs.filter((s) => statusOf(s) === "red").length, nAmber = allTopSegs.filter((s) => statusOf(s) === "amber").length;
+  const incs = R.incidents || [];
+  const topN = Number(R.report?.top_incidents || 3);
+  const uwInc = incs.filter((i) => /underwriting/i.test(i.cause || "")).length;
+  const fraudInc = incs.filter((i) => /fraud/i.test(i.cause || "")).length;
+
+  const rep = h("div", { class: "report" });
+  rep.append(h("section", { class: "card" },
+    R.review_mode ? h("div", { class: "msg info" }, `Look-back report: week ${weekRange(R.report_week)} judged against the ${R.baseline_weeks} weeks before it. Defaults are as known on ${R.data_max_date}.`) : null,
+    h("div", { class: "sub" }, `Week ${weekRange(R.report_week)} · baseline: ${R.baseline_weeks} weeks before · data through ${R.data_max_date} · generated ${R.generated_at}`),
+    h("h1", { style: "font-family:Georgia,serif;font-weight:400;font-size:24px;margin:6px 0 0" }, R.title),
+    h("p", { class: "lede" }, `${nRed} of ${allTopSegs.length} ${topDim.toLowerCase()}s are red and ${nAmber} amber. `,
+      `${incs.length} incident${incs.length === 1 ? "" : "s"} found: ${fraudInc} pointing to fraud, ${uwInc} pointing to an underwriting change.`)));
+
+  // portfolio table
+  const tb = h("tbody");
+  for (const seg of allTopSegs.sort((a, b) => (STATUS_ORDER[statusOf(b)] - STATUS_ORDER[statusOf(a)]) || a.localeCompare(b))) {
+    const st = statusOf(seg);
+    const drivers = (topSegs.find((s) => s.segment === seg) || {}).drivers || [];
+    const tr = h("tr", {}, h("td", {}, h("b", {}, seg.replace(/^[^=]+=/, "").replace(/ \| [^=]+=/g, " · "))), h("td", {}, pill(st)));
+    for (const m of head) {
+      const e = getEv(topDim, seg, m);
+      const ch = fmtChange(e, M[m]);
+      const bad = e && ["red", "amber"].includes(e.status);
+      tr.append(h("td", { class: "num" }, fmt(e?.value, M[m].format), h("div", { class: "sub " + (bad ? "up-bad" : "") }, ch ? ch + " vs " + fmt(e?.baseline, M[m].format) : "")));
+    }
+    tr.append(h("td", { class: "sub" }, drivers.map((d) => M[d]?.label || d).join(", ")));
+    tb.append(tr);
+  }
+  rep.append(h("section", { class: "card", id: "r-portfolio" }, h("h2", {}, "1. Portfolio at a glance"),
+    h("div", { class: "scroll" }, h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, topDim), h("th", {}, "Status"), head.map((m) => h("th", { class: "num" }, M[m].label)), h("th", {}, "What moved"))), tb))));
+
+  // incidents
+  const incSec = h("section", { class: "card", id: "r-incidents" }, h("h2", {}, `2. Top incidents (${Math.min(topN, incs.length)} of ${incs.length})`));
+  if (!incs.length) incSec.append(h("p", {}, "No flagged segments this week."));
+  incs.slice(0, topN).forEach((inc, i) => incSec.append(incidentCard(inc, i, M)));
+  if (incs.length > topN) incSec.append(h("p", { class: "sub" }, `${incs.length - topN} smaller incident(s) are in the appendix.`));
+  rep.append(incSec);
+
+  // capacity
+  const cap = (R.report?.capacity_metrics?.length ? R.report.capacity_metrics : ["trg_any_n", "inv_sent_n", "unchecked_n", "inv_coverage"]).filter((m) => M[m]);
+  if (cap.length) {
+    const ctb = h("tbody");
+    for (const seg of allTopSegs) ctb.append(h("tr", {}, h("td", {}, seg.replace(/^[^=]+=/, "")), cap.map((m) => { const e = getEv(topDim, seg, m); return h("td", { class: "num" }, fmt(e?.value, M[m].format), h("div", { class: "sub" }, fmtChange(e, M[m]))); })));
+    rep.append(h("section", { class: "card", id: "r-capacity" }, h("h2", {}, "3. Investigation capacity"),
+      h("p", { class: "help" }, "When trigger hits jump but investigations stay flat, confirmed fraud looks calmer than it is."),
+      h("div", { class: "scroll" }, h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, topDim), cap.map((m) => h("th", { class: "num" }, M[m].label)))), ctb))));
+  }
+
+  // underwriting
+  const uw = h("section", { class: "card", id: "r-uw" }, h("h2", {}, "4. Underwriting changes (inferred)"),
+    h("p", { class: "help" }, "Steps in approval, loan terms and score mix found in the data. Take the dates to underwriting as specific questions."));
+  const cl = R.change_log || [];
+  if (cl.length) {
+    uw.append(h("div", { class: "scroll" }, h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Segment"), h("th", {}, "What moved"), h("th", {}, "Week of"), h("th", { class: "num" }, "Before"), h("th", { class: "num" }, "After"), h("th", { class: "num" }, "Change"))),
+      h("tbody", {}, cl.sort((a, b) => b.change_week.localeCompare(a.change_week)).map((c) => {
+        const m = M[c.metric]; const f = m?.format || "num";
+        return h("tr", {}, h("td", {}, c.segment.replace(/^[^=]+=/, "")), h("td", {}, m?.label || c.metric), h("td", {}, c.change_week), h("td", { class: "num" }, fmt(c.before, f)), h("td", { class: "num" }, fmt(c.after, f)), h("td", { class: "num" }, (c.change_pct >= 0 ? "+" : "") + (c.change_pct * 100).toFixed(0) + "%"));
+      })))));
+  } else uw.append(h("p", {}, "No step changes found."));
+  const psi = (R.psi || []).filter((p) => p.level !== "stable");
+  uw.append(h("p", { class: "sub", style: "margin-top:10px" }, psi.length ? "Score mix shifts this week:" : "Score mix is stable for every segment this week (PSI under the moderate line)."));
+  if (psi.length) uw.append(h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Segment"), h("th", {}, "Population"), h("th", { class: "num" }, "PSI"), h("th", {}, "Level"))),
+    h("tbody", {}, psi.map((p) => h("tr", {}, h("td", {}, p.segment.replace(/^[^=]+=/, "")), h("td", {}, p.population), h("td", { class: "num" }, p.psi.toFixed(2)), h("td", {}, pill(p.level === "major" ? "red" : "amber")))))));
+  rep.append(uw);
+
+  // actions
+  const acts = R.actions || [];
+  if (acts.length) {
+    const as = h("section", { class: "card", id: "r-actions" }, h("h2", {}, "5. How past actions are holding up"));
+    for (const a of acts) {
+      const m = M[a.metric];
+      as.append(h("h3", { style: "font-size:13px;margin:8px 0 4px" }, `${a.name} · judged by ${m?.label || a.metric}, ${a.window_weeks} weeks each side`));
+      if (!a.summary?.length) { as.append(h("p", { class: "sub" }, "No actions in the data window.")); continue; }
+      as.append(h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Type"), h("th", { class: "num" }, "Actions"), h("th", { class: "num" }, "Before"), h("th", { class: "num" }, "After"), h("th", { class: "num" }, "Improved"))),
+        h("tbody", {}, a.summary.map((s) => h("tr", {}, h("td", {}, s.type), h("td", { class: "num" }, s.actions), h("td", { class: "num" }, fmt(s.avg_before, m?.format)), h("td", { class: "num" }, s.avg_after === null ? "no volume after" : fmt(s.avg_after, m?.format)), h("td", { class: "num" }, s.improved_share === null ? "—" : fmt(s.improved_share, "pct")))))));
+      const disp = (a.displacement || []).filter((d) => d.change_pct !== null && d.change_pct > 0.1);
+      if (disp.length) as.append(h("p", { class: "sub up-bad" }, "Possible displacement: " + disp.map((d) => `neighbours of ${d.blocked_entity} +${(d.change_pct * 100).toFixed(0)}% volume`).join("; ")));
+      else if (a.displacement?.length) as.append(h("p", { class: "sub" }, "No sign of volume moving to neighbours after blocks."));
+    }
+    rep.append(as);
+  }
+
+  // watch list
+  const watch = ev.filter((e) => ["amber", "watch"].includes(e.status) && R.dimensions.slice(0, 2).some((d) => d.name === e.dimension))
+    .sort((a, b) => (b.z || 0) - (a.z || 0)).slice(0, 12);
+  rep.append(h("section", { class: "card", id: "r-watch" }, h("h2", {}, "6. Watch list"), h("p", { class: "help" }, "Moved, but not past the red line."),
+    watch.length ? h("div", { class: "scroll" }, h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Segment"), h("th", {}, "Metric"), h("th", { class: "num" }, "Now"), h("th", { class: "num" }, "Baseline"), h("th", { class: "num" }, "Change"), h("th", {}, "Status"))),
+      h("tbody", {}, watch.map((e) => h("tr", {}, h("td", {}, e.segment), h("td", {}, M[e.metric]?.label || e.metric), h("td", { class: "num" }, fmt(e.value, M[e.metric]?.format)), h("td", { class: "num" }, fmt(e.baseline, M[e.metric]?.format)), h("td", { class: "num" }, fmtChange(e, M[e.metric])), h("td", {}, pill(e.status))))))) : h("p", {}, "Nothing on the watch list.")));
+
+  // appendix
+  const app = h("section", { class: "card", id: "r-appendix" }, h("h2", {}, "Appendix"));
+  app.append(trendExplorer(M));
+  if (incs.length > topN) { const d = h("details", {}, h("summary", {}, `Other incidents (${incs.length - topN})`)); incs.slice(topN).forEach((inc, i) => d.append(incidentCard(inc, i + topN, M))); app.append(d); }
+  const flagged = segStat.filter((s) => s.status === "red" || s.status === "amber");
+  app.append(h("details", {}, h("summary", {}, `All flagged segments (${flagged.length})`), h("div", { class: "scroll" }, h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Level"), h("th", {}, "Segment"), h("th", {}, "Status"), h("th", {}, "Metrics"))),
+    h("tbody", {}, flagged.map((s) => h("tr", {}, h("td", {}, s.dimension), h("td", {}, s.segment), h("td", {}, pill(s.status)), h("td", {}, s.drivers.map((d) => { const e = getEv(s.dimension, s.segment, d); return `${M[d]?.label || d} ${fmt(e?.value, M[d]?.format)} (${fmtChange(e, M[d])})`; }).join("; ")))))))));
+  app.append(h("details", {}, h("summary", {}, "Metric definitions"), h("div", { class: "scroll" }, h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Id"), h("th", {}, "Label"), h("th", {}, "Calculation"), h("th", {}, "Alert"))),
+    h("tbody", {}, R.metrics.filter((m) => !m.hidden).map((m) => h("tr", {}, h("td", {}, h("code", {}, m.id)), h("td", {}, m.label), h("td", {}, describeMetric(m)), h("td", {}, m.alert || "none"))))))));
+  const t = R.thresholds || {};
+  app.append(h("details", {}, h("summary", {}, "Thresholds"), h("p", {}, `Red at ${fmt(t.red_pct, "pct")} change and z ≥ ${t.z_red ?? 3}; amber at ${fmt(t.amber_pct, "pct")} and z ≥ ${t.z_amber ?? 2}; at least ${t.min_events ?? 5} cases behind a rate; segments under ${t.min_volume} ${M[t.volume_metric]?.label?.toLowerCase() || "volume"} skipped. Each segment is compared with its own last ${R.baseline_weeks} weeks.`)));
+  rep.append(app);
+  v.append(rep);
+}
+const STATUS_ORDER = { red: 3, amber: 2, watch: 1, green: 0 };
+function describeMetric(m) {
+  const names = { count: "count", count_distinct: "distinct count of", sum: "sum of", mean: "average of", median: "median of", min: "minimum of", max: "maximum of" };
+  if (m.agg === "ratio") return `${m.numerator} ÷ ${m.denominator}`;
+  if (m.agg === "diff") return `${m.left} − ${m.right}`;
+  const w = (m.where || []).map((c) => `${c.column} ${(OPS.find((o) => o[0] === c.op) || [0, c.op])[1]} ${NOVAL.has(c.op) ? "" : [].concat(c.values ?? c.value ?? "").join(", ")}`.trim()).join(" and ");
+  return `${names[m.agg] || m.agg} ${m.column || "rows"}${w ? " where " + w : ""}${m.maturity_days ? ` (needs ${m.maturity_days} days)` : ""}`;
+}
+function incidentCard(inc, i, M) {
+  const uw = /underwriting/i.test(inc.cause || "") && !/fraud/i.test(inc.cause || "");
+  const card = h("div", { class: "inc" + (uw ? " uw" : "") });
+  card.append(h("div", { class: "row" }, h("span", { class: "pill " + (uw ? "amber" : "red") }, inc.cause || "Unclear"), h("span", { class: "pill muted" }, inc.status), h("span", { class: "sub" }, "since " + inc.first_seen)));
+  card.append(h("h3", { style: "margin-top:6px" }, `${i + 1}. ${inc.key.replace(/ \| /g, " · ")}`));
+  card.append(h("div", { class: "row", style: "gap:20px;margin:4px 0 8px" },
+    h("div", {}, h("div", { class: "sub" }, "Expected loss"), h("div", { class: "kpi" }, fmtMoney(inc.expected_loss || 0))),
+    h("div", {}, h("div", { class: "sub" }, "Exposure at risk"), h("div", { class: "kpi" }, fmtMoney(inc.exposure || 0))),
+    h("div", {}, h("div", { class: "sub" }, "Volume growth"), h("div", { class: "kpi" }, ((inc.growth || 0) >= 0 ? "+" : "") + ((inc.growth || 0) * 100).toFixed(0) + "%"))));
+  const cols = h("div", { class: "cols2" });
+  cols.append(h("div", {}, h("b", {}, "What moved"), h("ul", {}, (inc.moves || []).map((m) => h("li", {}, `${m.label}: ${fmt(m.value, M[m.metric]?.format)} vs ${fmt(m.baseline, M[m.metric]?.format)}`)))));
+  const where = h("ul", {});
+  for (const d of inc.drill || []) {
+    const t = (d.top || []).filter((x) => x.delta > 0 && x.share_of_increase >= 0.3).slice(0, 2);
+    for (const x of t) {
+      const hist = x.history ? Object.entries(x.history).filter(([, v]) => v && v !== "None").map(([k, v]) => `${k} ${v}`).join(", ") : "";
+      where.append(h("li", {}, `${d.column} ${x.value}: ${(x.share_of_increase * 100).toFixed(0)}% of the increase`, hist ? h("span", { class: "sub" }, ` · history: ${hist}`) : null));
+    }
+  }
+  for (const c of inc.clusters || []) if (c.clusters) where.append(h("li", {}, `${c.clusters} shared ${c.column} clusters, ${c.applications} applications (largest ${c.largest})` + (c.fraud_signal_rate !== null && c.fraud_signal_rate !== undefined ? `, ${fmt(c.fraud_signal_rate, "pct")} suspicious or confirmed` : "")));
+  const tr = (inc.triggers || []).filter((t) => t.delta > 0).slice(0, 3);
+  if (tr.length) where.append(h("li", {}, "Triggers up: " + tr.map((t) => `${t.trigger} ${t.current} vs ${t.baseline_avg.toFixed(1)}/wk`).join(", ")));
+  if (!where.children.length) where.append(h("li", { class: "sub" }, "No single shop, employee or cluster stands out."));
+  cols.append(h("div", {}, h("b", {}, "Where it concentrates"), where));
+  card.append(cols);
+  const evd = inc.evidence || {};
+  const lines = [...(evd.strategy || []).map((x) => "Underwriting: " + x), ...(evd.fraud || []).map((x) => "Fraud: " + x), ...(evd.terms_moved || []).map((x) => "Terms: " + x)];
+  if (lines.length) card.append(h("details", {}, h("summary", {}, "Why this cause"), h("ul", {}, lines.map((l) => h("li", { class: "sub" }, l)))));
+  card.append(h("p", { class: "sub", style: "margin:6px 0 0" }, uw ? "Next step: ask underwriting whether a rule changed around the dates in section 4." : "Next step: choose from the playbook (blacklist, block shop full or 50%, sanction employee, block accounts) and approve."));
+  if ((inc.segments || []).length > 1) card.append(h("p", { class: "sub", style: "margin:4px 0 0" }, "Also covers: " + inc.segments.slice(1).join("; ")));
+  return card;
+}
+function trendExplorer(M) {
+  const wrap = h("div", {});
+  const tr = R.trends || [];
+  const segs = [...new Set(tr.map((t) => t.dimension + " › " + t.segment))];
+  const mets = R.metrics.filter((m) => !m.hidden && tr.some((t) => t.metric === m.id)).map((m) => [m.id, m.label]);
+  const st = { seg: segs[0], met: (R.report?.headline_metrics || [])[1] || mets[0]?.[0] };
+  const box = h("div", { class: "chart", style: "min-height:240px" });
+  const draw = () => {
+    const [dim, seg] = st.seg.split(" › ");
+    const pts = tr.filter((t) => t.dimension === dim && t.segment === seg && t.metric === st.met && t.value !== null).sort((a, b) => a.WEEK.localeCompare(b.WEEK));
+    box.replaceChildren();
+    if (!pts.length) { box.append(h("p", { class: "sub" }, "No data for this choice.")); return; }
+    const W = Math.max(box.clientWidth || 700, 320), H = 240, m = { l: 56, r: 16, t: 14, b: 28 };
+    const f = M[st.met]?.format;
+    const ys = pts.map((p) => p.value); let lo = Math.min(...ys), hi = Math.max(...ys); if (lo === hi) { lo -= 1; hi += 1; } const pad = (hi - lo) * 0.1; lo = Math.max(0, lo - pad); hi += pad;
+    const x = (i) => m.l + (pts.length === 1 ? 0 : (i / (pts.length - 1)) * (W - m.l - m.r));
+    const y = (v) => H - m.b - ((v - lo) / (hi - lo)) * (H - m.t - m.b);
+    const ns = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(ns, "svg"); svg.setAttribute("width", W); svg.setAttribute("height", H); svg.setAttribute("role", "img"); svg.setAttribute("aria-label", `${M[st.met]?.label} by week for ${seg}`);
+    const add = (tag, at, txt) => { const e = document.createElementNS(ns, tag); for (const [k, v] of Object.entries(at)) e.setAttribute(k, v); if (txt !== undefined) e.textContent = txt; svg.append(e); return e; };
+    for (let k = 0; k <= 4; k++) { const v = lo + (hi - lo) * k / 4; add("line", { x1: m.l, x2: W - m.r, y1: y(v), y2: y(v), stroke: "var(--line)" }); add("text", { x: m.l - 6, y: y(v) + 4, "text-anchor": "end" }, fmt(v, f)); }
+    const step = Math.ceil(pts.length / Math.max(2, Math.floor((W - m.l) / 70)));
+    pts.forEach((p, i) => { if (i % step === 0 || i === pts.length - 1) add("text", { x: x(i), y: H - 8, "text-anchor": "middle" }, p.WEEK.slice(5)); });
+    const nb = R.baseline_weeks;
+    const rwI = pts.findIndex((p) => p.WEEK === R.report_week);
+    if (rwI > 0) { const b0 = Math.max(0, rwI - nb); add("rect", { x: x(b0), y: m.t, width: Math.max(0, x(rwI - 1) - x(b0)), height: H - m.t - m.b, fill: "var(--accent-soft)" }); add("text", { x: x(b0) + 4, y: m.t + 12 }, "baseline"); }
+    add("polyline", { points: pts.map((p, i) => `${x(i)},${y(p.value)}`).join(" "), fill: "none", stroke: "var(--accent)", "stroke-width": 2 });
+    pts.forEach((p, i) => add("circle", { cx: x(i), cy: y(p.value), r: p.WEEK === R.report_week ? 4.5 : 3, fill: p.WEEK === R.report_week ? "var(--red)" : "var(--accent)" }));
+    const tip = h("div", { class: "tip hidden" });
+    const ov = add("rect", { x: m.l, y: m.t, width: W - m.l - m.r, height: H - m.t - m.b, fill: "transparent" });
+    const mv = (e) => { const r = svg.getBoundingClientRect(); const px = e.clientX - r.left; let bi = 0; pts.forEach((p, i) => { if (Math.abs(x(i) - px) < Math.abs(x(bi) - px)) bi = i; }); tip.textContent = `${weekRange(pts[bi].WEEK)}: ${fmt(pts[bi].value, f)}`; tip.classList.remove("hidden"); tip.style.left = Math.min(W - 200, Math.max(0, x(bi) + 8)) + "px"; tip.style.top = Math.max(0, y(pts[bi].value) - 30) + "px"; };
+    ov.addEventListener("pointermove", mv); ov.addEventListener("pointerdown", mv); ov.addEventListener("pointerleave", () => tip.classList.add("hidden"));
+    box.append(svg, tip);
+  };
+  wrap.append(h("h3", { style: "font-size:13px;margin:4px 0" }, "Trend explorer"), h("div", { class: "row" }, sel(st, "seg", segs, { blank: false, onchange: draw }), sel(st, "met", mets, { blank: false, onchange: draw })), box);
+  requestAnimationFrame(draw);
+  window.addEventListener("resize", () => { if (!$("#viewRep").classList.contains("hidden")) draw(); });
+  return wrap;
+}
+
+// ======================================================================
+// HOW IT WORKS
+// ======================================================================
+function renderHelp() {
+  const v = $("#viewHelp");
+  v.replaceChildren(h("section", { class: "card" },
+    h("h2", {}, "How the pieces fit"),
+    h("ol", {},
+      h("li", {}, h("b", {}, "Configure here. "), "Map your real columns to fixed names, define segments, metrics and rules. Save fraud_config.json. Nothing leaves your computer: this page has no server."),
+      h("li", {}, h("b", {}, "Run in Python. "), h("code", {}, "fraud_engine.run(\"fraud_config.json\", spark, out_path=\"fraud_results.json\", history_path=\"incident_history.json\")"), ". It reads your one application-level table and writes only aggregates."),
+      h("li", {}, h("b", {}, "Read the report. "), "Open fraud_results.json in the Report tab. Print or save as PDF to share.")),
+    h("h2", { style: "margin-top:14px" }, "What the engine does, step by step"),
+    h("ol", {},
+      h("li", {}, h("b", {}, "Prepare: "), "rename columns, apply filters, build weeks, turn triggers into flags, build derived columns."),
+      h("li", {}, h("b", {}, "Monitor: "), "compute every metric for every segment and week, compare the report week with the segment's own baseline, and set red, amber, watch or green. Moves must be big in % and unlikely to be noise for the volume."),
+      h("li", {}, h("b", {}, "Spot underwriting changes: "), "PSI of the score mix, steps in approval and product terms, with the week each step happened."),
+      h("li", {}, h("b", {}, "Investigate red segments: "), "where the increase concentrates, shared-identifier clusters, triggers that grew, history of the shops and staff involved."),
+      h("li", {}, h("b", {}, "Classify: "), "underwriting change, fraud attack, or both, with the evidence."),
+      h("li", {}, h("b", {}, "Consolidate: "), "merge segments that are one attack, rank by expected loss, set new / ongoing / contained / closed against last week's history."),
+      h("li", {}, h("b", {}, "Follow up actions: "), "before vs after each block or sanction, by type, and volume moving to neighbours.")),
+    h("h2", { style: "margin-top:14px" }, "Dummy data in the example"),
+    h("p", {}, "13 weeks, three products (CD consumer durable, CL cash loan, RL revolving). Planted: a fraud ring at shop S017 from 3 Dec, a cash loan underwriting relax from 30 Nov, a revolving limit relax from 16 Nov, a full block of shop S005 on 19 Oct, a random 50% block of S011 on 9 Nov and a yellow card for E0050. All invented.")));
+}
+
+// ======================================================================
+// Tabs
+// ======================================================================
+function show(which) {
+  for (const [b, vw] of [["#tabCfg", "#viewCfg"], ["#tabRep", "#viewRep"], ["#tabHelp", "#viewHelp"]]) { $(b).classList.toggle("on", b === which); $(vw).classList.toggle("hidden", b !== which); }
+  if (which === "#tabRep") renderReport();
+  if (which === "#tabHelp") renderHelp();
+  store("fraudtool.tab", which);
+}
+$("#tabCfg").addEventListener("click", () => show("#tabCfg"));
+$("#tabRep").addEventListener("click", () => show("#tabRep"));
+$("#tabHelp").addEventListener("click", () => show("#tabHelp"));
+render();
+R = JSON.parse($("#exampleResults").textContent);
+show(load("fraudtool.tab") || "#tabCfg");
+</script>
+</body>
+</html>

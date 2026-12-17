@@ -1,0 +1,1263 @@
+"""
+fraud_engine.py - weekly fraud monitoring engine driven by a JSON config.
+
+The config is built in fraud_tool.html (Configure tab). Nothing about columns,
+segments, metrics or thresholds is hard-coded here: every name comes from the
+config. Real column names live only in the config file, which stays inside
+your environment.
+
+Usage (PySpark):
+
+    from pyspark.sql import SparkSession
+    import fraud_engine as fe
+
+    spark = SparkSession.builder.getOrCreate()
+    results = fe.run("fraud_config.json", spark,
+                     out_path="fraud_results.json",
+                     history_path="incident_history.json")   # optional
+
+Or from a shell:
+
+    python fraud_engine.py fraud_config.json fraud_results.json [incident_history.json]
+
+To look back at a past week (for example a spike two months ago), give any date
+in that week. It is judged against the baseline weeks just before it, and the
+incident history is left untouched:
+
+    results = fe.run("fraud_config.json", spark, out_path="review_2026-10-14.json",
+                     report_week="2026-10-14")
+    python fraud_engine.py fraud_config.json review.json --week 2026-10-14
+
+Open fraud_results.json in fraud_tool.html (Report tab) to read the report.
+The results file holds only aggregates by segment. If a sample for the
+investigation team is configured, application ids go to a separate restricted
+CSV, never into the results file.
+"""
+
+from __future__ import annotations
+
+import builtins as _bi
+import json
+import math
+import sys
+from datetime import datetime, timedelta
+
+import pandas as pd
+from pyspark.sql import DataFrame, SparkSession, Window
+from pyspark.sql import functions as F
+
+# A notebook may have run `from pyspark.sql.functions import *`, which replaces these built-ins.
+_sum, _max, _min, _abs = _bi.sum, _bi.max, _bi.min, _bi.abs
+
+ENGINE_VERSION = "1.0"
+
+BASE_AGGS = {"count", "count_distinct", "sum", "mean", "min", "max", "median"}
+DERIVED_AGGS = {"ratio", "diff"}
+STATUS_RANK = {"red": 3, "amber": 2, "green": 1, "low_volume": 0, "no_data": 0}
+
+
+# --------------------------------------------------------------------------
+# Config
+# --------------------------------------------------------------------------
+
+def load_config(path_or_dict) -> dict:
+    """Read the config file (or accept an already-loaded dict) and fill defaults."""
+    if isinstance(path_or_dict, dict):
+        cfg = json.loads(json.dumps(path_or_dict))
+    else:
+        with open(path_or_dict, "r", encoding="utf-8") as fh:
+            cfg = json.load(fh)
+    cfg.setdefault("columns", {})
+    cfg.setdefault("filters", [])
+    cfg.setdefault("derived", [])
+    cfg.setdefault("dimensions", [{"name": "All", "columns": []}])
+    cfg.setdefault("metrics", [])
+    t = cfg.setdefault("time", {})
+    t.setdefault("week_start", "monday")
+    t.setdefault("baseline_weeks", 4)
+    t.setdefault("report_week", "")
+    a = cfg.setdefault("alerts", {})
+    a.setdefault("red_pct", 0.5)
+    a.setdefault("amber_pct", 0.15)
+    a.setdefault("watch_ratio", 0.7)
+    a.setdefault("min_volume", 0)
+    cfg.setdefault("triggers", {"format": "none"})
+    cfg.setdefault("strategy", {})
+    cfg.setdefault("investigation", {})
+    cfg.setdefault("actions", [])
+    cfg.setdefault("incidents", {})
+    cfg.setdefault("report", {"top_incidents": 3})
+    return cfg
+
+
+def validate_config(cfg: dict, available_aliases: set | None = None) -> list[str]:
+    """Return a list of problems. Empty list means the config is usable."""
+    errs = []
+    aliases = set(cfg["columns"].keys())
+    derived_names = {d["name"] for d in cfg["derived"]}
+    trig = cfg.get("triggers", {})
+    known = _KnownCols(aliases | derived_names | {"ANY_TRIGGER", "WEEK"})
+    for name in trig.get("flags", {}) or {}:
+        known.add(_trig_col(name))
+    for alias, real in cfg["columns"].items():
+        if real in (None, "", "<column>"):
+            errs.append(f"Column '{alias}' has no real column name filled in.")
+        elif available_aliases is not None and alias not in available_aliases:
+            errs.append(f"Column '{real}' (for '{alias}') was not found in the data.")
+    if not cfg["time"].get("date_column"):
+        errs.append("time.date_column is not set.")
+    ids = [m.get("id") for m in cfg["metrics"]]
+    if len(ids) != len(set(ids)):
+        errs.append("Metric ids must be unique.")
+    idset = set(ids) | {"trg_any_n"}
+    for lv in cfg.get("strategy", {}).get("levers", []) or []:
+        idset |= {f"lever_{lv['name']}_{k}" for k in ("mean", "edge_n", "base_n", "edge_share")}
+    for m in cfg["metrics"]:
+        agg = m.get("agg")
+        if agg not in BASE_AGGS | DERIVED_AGGS:
+            errs.append(f"Metric '{m.get('id')}': unknown aggregation '{agg}'.")
+        if agg in BASE_AGGS - {"count"} and not m.get("column"):
+            errs.append(f"Metric '{m.get('id')}': aggregation '{agg}' needs a column.")
+        if agg in DERIVED_AGGS:
+            for k in ("numerator", "denominator") if agg == "ratio" else ("left", "right"):
+                if m.get(k) not in idset:
+                    errs.append(f"Metric '{m.get('id')}': '{k}' must name another metric.")
+        for c in m.get("where", []) or []:
+            if c.get("column") not in known:
+                errs.append(f"Metric '{m.get('id')}': condition column '{c.get('column')}' is not defined.")
+        if m.get("column") and m.get("column") not in known:
+            errs.append(f"Metric '{m.get('id')}': column '{m.get('column')}' is not defined.")
+    for d in cfg["dimensions"]:
+        for c in d.get("columns", []):
+            if c not in known:
+                errs.append(f"Dimension '{d.get('name')}': column '{c}' is not defined.")
+    vm = cfg["alerts"].get("volume_metric")
+    if vm and vm not in idset:
+        errs.append(f"alerts.volume_metric '{vm}' is not a metric.")
+    return errs
+
+
+class _KnownCols(set):
+    """Aliases, derived columns, and auto columns made by the engine (TRG__*, LEVER_EDGE__*)."""
+    def __contains__(self, item):
+        return set.__contains__(self, item) or str(item).startswith(("TRG__", "LEVER_EDGE__"))
+
+
+def _trig_col(name: str) -> str:
+    safe = "".join(ch if ch.isalnum() else "_" for ch in str(name))
+    return f"TRG__{safe}"
+
+
+# --------------------------------------------------------------------------
+# Loading and preparing data
+# --------------------------------------------------------------------------
+
+def load_data(spark: SparkSession, cfg: dict, df: DataFrame | None = None) -> DataFrame:
+    """Read the source and rename real columns to the config aliases."""
+    if df is None:
+        src = cfg.get("source", {})
+        fmt = (src.get("format") or "table").lower()
+        path = src.get("table") or src.get("path")
+        if not path:
+            raise ValueError("source.table is not set in the config.")
+        if fmt == "table":
+            df = spark.table(path)
+        elif fmt == "csv":
+            df = spark.read.option("header", True).option("inferSchema", True).csv(path)
+        else:
+            df = spark.read.format(fmt).load(path)
+    real_cols = set(df.columns)
+    missing = [f"{a} -> {r}" for a, r in cfg["columns"].items() if r and r not in real_cols]
+    if missing:
+        raise ValueError("These mapped columns were not found in the data: " + ", ".join(missing))
+    # keep the trigger flag columns as they are, they are renamed in add_triggers
+    keep = [F.col(f"`{r}`").alias(a) for a, r in cfg["columns"].items() if r]
+    trig = cfg.get("triggers", {})
+    if trig.get("format") == "flags":
+        for name, real in (trig.get("flags") or {}).items():
+            if real not in real_cols:
+                raise ValueError(f"Trigger flag column '{real}' for trigger '{name}' was not found.")
+            keep.append(F.col(f"`{real}`").alias(_trig_col(name)))
+    return df.select(*keep)
+
+
+def _cond(c: dict):
+    """One condition -> Spark Column."""
+    col = F.col(c["column"])
+    op = c.get("op", "eq")
+    vals = c.get("values")
+    if vals is None:
+        vals = c.get("value")
+    if isinstance(vals, str) and op in ("in", "not_in"):
+        vals = [v.strip() for v in vals.split(",") if v.strip() != ""]
+    if not isinstance(vals, list):
+        vals = [vals]
+    v0 = vals[0] if vals else None
+    if op == "eq":
+        return col == F.lit(v0)
+    if op == "ne":
+        return col != F.lit(v0)
+    if op == "in":
+        return col.isin(vals)
+    if op == "not_in":
+        return ~col.isin(vals)
+    if op == "gt":
+        return col > F.lit(v0)
+    if op == "gte":
+        return col >= F.lit(v0)
+    if op == "lt":
+        return col < F.lit(v0)
+    if op == "lte":
+        return col <= F.lit(v0)
+    if op == "is_null":
+        return col.isNull()
+    if op == "not_null":
+        return col.isNotNull()
+    if op == "is_true":
+        return col.cast("string").isin("1", "true", "True", "TRUE", "Y", "y", "yes")
+    if op == "is_false":
+        return ~col.cast("string").isin("1", "true", "True", "TRUE", "Y", "y", "yes") | col.isNull()
+    if op == "contains":
+        return col.cast("string").contains(str(v0))
+    if op == "col_gte":
+        return col >= F.col(v0)
+    if op == "col_lt":
+        return col < F.col(v0)
+    raise ValueError(f"Unknown condition operator '{op}'.")
+
+
+def where_expr(conds, logic: str = "all"):
+    """All conditions must hold (logic='all') or any one of them (logic='any')."""
+    if not conds:
+        return F.lit(True)
+    e = None
+    for c in conds:
+        x = F.coalesce(_cond(c), F.lit(False))
+        e = x if e is None else ((e | x) if logic == "any" else (e & x))
+    return e
+
+
+def add_triggers(df: DataFrame, cfg: dict) -> tuple[DataFrame, list[str]]:
+    """Normalise triggers to one 0/1 column per trigger (TRG__<name>) plus ANY_TRIGGER."""
+    trig = cfg.get("triggers", {})
+    fmt = trig.get("format", "none")
+    names: list[str] = []
+    if fmt == "concat":
+        col = trig.get("column")
+        sep = trig.get("separator", ",")
+        if not col:
+            raise ValueError("triggers.column is not set for the concat format.")
+        arr = F.expr(f"filter(transform(split(coalesce(cast(`{col}` as string), ''), '{_re_escape(sep)}'), x -> trim(x)), x -> x != '')")
+        df = df.withColumn("__trg_arr", arr)
+        names = sorted(r[0] for r in df.select(F.explode("__trg_arr").alias("t")).distinct().collect())
+        for n in names:
+            df = df.withColumn(_trig_col(n), F.array_contains("__trg_arr", n).cast("int"))
+        df = df.withColumn("ANY_TRIGGER", (F.size("__trg_arr") > 0).cast("int")).drop("__trg_arr")
+    elif fmt == "flags":
+        names = list((trig.get("flags") or {}).keys())
+        cols = [_trig_col(n) for n in names]
+        for c in cols:
+            df = df.withColumn(c, F.coalesce(F.col(c).cast("int"), F.lit(0)))
+        any_expr = F.greatest(*[F.col(c) for c in cols]) if len(cols) > 1 else (F.col(cols[0]) if cols else F.lit(0))
+        df = df.withColumn("ANY_TRIGGER", any_expr.cast("int"))
+    else:
+        df = df.withColumn("ANY_TRIGGER", F.lit(0))
+    return df, names
+
+
+def _re_escape(s: str) -> str:
+    out = ""
+    for ch in s:
+        out += ("\\\\" + ch) if ch in ".^$*+?()[]{}|\\" else ch
+    return out.replace("'", "\\'")
+
+
+def add_derived(df: DataFrame, cfg: dict) -> DataFrame:
+    """Derived columns defined in the config.
+
+    type 'condition'   : 1/0 flag where all conditions hold
+    type 'shared'      : 1/0 flag where the value of `column` is used by at least
+                         `min_count` applications in the loaded window (rings)
+    type 'shared_count': how many applications share this value of `column`
+    type 'bucket'      : label from numeric `column` cut at `edges`
+    type 'days_between': whole days from `start` column to `end` column
+    """
+    for d in cfg["derived"]:
+        name, typ = d["name"], d.get("type", "condition")
+        if typ == "condition":
+            df = df.withColumn(name, where_expr(d.get("where"), d.get("logic", "all")).cast("int"))
+        elif typ in ("shared", "shared_count"):
+            c = d["column"]
+            w = Window.partitionBy(c)
+            cnt = F.when(F.col(c).isNotNull(), F.count(F.lit(1)).over(w))
+            if typ == "shared_count":
+                df = df.withColumn(name, cnt)
+            else:
+                df = df.withColumn(name, F.coalesce((cnt >= int(d.get("min_count", 3))).cast("int"), F.lit(0)))
+        elif typ == "bucket":
+            edges = [float(x) for x in d["edges"]]
+            c = F.col(d["column"])
+            e = F.when(c.isNull(), F.lit(None))
+            labels = d.get("labels") or []
+            prev = None
+            for i, edge in enumerate(edges):
+                lab = labels[i] if i < len(labels) else (f"<{edge:g}" if prev is None else f"{prev:g}-{edge:g}")
+                e = e.when(c < edge, F.lit(lab))
+                prev = edge
+            last = labels[len(edges)] if len(labels) > len(edges) else f">={edges[-1]:g}"
+            df = df.withColumn(name, e.otherwise(F.lit(last)))
+        elif typ == "days_between":
+            df = df.withColumn(name, F.datediff(F.col(d["end"]), F.col(d["start"])))
+        else:
+            raise ValueError(f"Unknown derived column type '{typ}'.")
+    return df
+
+
+def prepare(df: DataFrame, cfg: dict) -> tuple[DataFrame, list[str], dict]:
+    """Filters, week column, triggers, derived columns, lever helper columns."""
+    t = cfg["time"]
+    df = df.withColumn("__date", F.to_date(F.col(t["date_column"])))
+    if cfg["filters"]:
+        df = df.where(where_expr(cfg["filters"]))
+    df, trig_names = add_triggers(df, cfg)
+    # week start date (Monday by default)
+    if t.get("week_start", "monday").lower() == "sunday":
+        df = df.withColumn("WEEK", F.date_sub(F.next_day(F.col("__date"), "Sun"), 7))
+    else:
+        df = df.withColumn("WEEK", F.date_trunc("week", F.col("__date")).cast("date"))
+    lb = t.get("lookback_weeks")
+    if lb:
+        # the window counts back from the chosen report week, or from the latest week in the data.
+        # Weeks after a past report week are kept, so FPD30/FPD60 maturity is judged on today's data.
+        anchor = _week_start(t["report_week"], t.get("week_start", "monday")).date() if t.get("report_week") else df.agg(F.max("WEEK")).collect()[0][0]
+        if anchor:
+            df = df.where(F.col("WEEK") >= F.lit(anchor - timedelta(weeks=int(lb) - 1)))
+    df = add_derived(df, cfg)
+    df, lever_info = add_lever_columns(df, cfg)
+    return df, trig_names, lever_info
+
+
+# --------------------------------------------------------------------------
+# Levers (product strategy settings: down payment, limit, amount, term...)
+# --------------------------------------------------------------------------
+
+def add_lever_columns(df: DataFrame, cfg: dict) -> tuple[DataFrame, dict]:
+    """For each lever, add a 0/1 column that marks rows sitting at the edge value
+    (the minimum down payment, the maximum limit...), and register two metrics:
+    the lever mean and the share of rows at the edge."""
+    info = {}
+    for lv in cfg.get("strategy", {}).get("levers", []) or []:
+        name, col = lv["name"], lv["column"]
+        scope = where_expr(lv.get("where"))
+        edge = lv.get("edge", "min")
+        edge_val = lv.get("edge_value")
+        if edge_val in (None, ""):
+            agg = F.min if edge == "min" else F.max
+            edge_val = df.where(scope).agg(agg(F.col(col))).collect()[0][0]
+        edge_val = float(edge_val) if edge_val is not None else None
+        tol = float(lv.get("tolerance", 0) or 0)
+        flag = f"LEVER_EDGE__{name}"
+        if edge_val is None:
+            df = df.withColumn(flag, F.lit(None).cast("int"))
+        elif edge == "min":
+            df = df.withColumn(flag, F.when(scope & F.col(col).isNotNull(), (F.col(col) <= edge_val + tol).cast("int")))
+        else:
+            df = df.withColumn(flag, F.when(scope & F.col(col).isNotNull(), (F.col(col) >= edge_val - tol).cast("int")))
+        info[name] = {"column": col, "edge": edge, "edge_value": edge_val, "flag": flag, "where": lv.get("where") or []}
+    return df, info
+
+
+def lever_metrics(cfg: dict, lever_info: dict) -> list[dict]:
+    out = []
+    for name, li in lever_info.items():
+        out.append({"id": f"lever_{name}_mean", "label": f"{name}: average", "agg": "mean",
+                    "column": li["column"], "where": li["where"], "format": "num", "alert": "none",
+                    "group": "lever", "auto": True})
+        out.append({"id": f"lever_{name}_edge_n", "label": f"{name}: at {li['edge']}", "agg": "sum",
+                    "column": li["flag"], "where": [], "format": "int", "alert": "none", "auto": True, "hidden": True})
+        out.append({"id": f"lever_{name}_base_n", "label": f"{name}: rows", "agg": "count",
+                    "where": li["where"] + [{"column": li["column"], "op": "not_null"}], "format": "int",
+                    "alert": "none", "auto": True, "hidden": True})
+        out.append({"id": f"lever_{name}_edge_share", "label": f"{name}: share at {li['edge']} ({_nice(li['edge_value'])})" if li["edge_value"] is not None else f"{name}: share at edge",
+                    "agg": "ratio", "numerator": f"lever_{name}_edge_n", "denominator": f"lever_{name}_base_n",
+                    "format": "pct", "alert": "none", "group": "lever", "auto": True})
+    return out
+
+
+def _nice(v):
+    return f"{v:,.0f}" if _abs(v) >= 1000 else f"{v:g}"
+
+
+def trigger_metrics(trig_names: list[str]) -> list[dict]:
+    out = [{"id": "trg_any_n", "label": "Applications hitting any trigger", "agg": "sum", "column": "ANY_TRIGGER",
+            "format": "int", "alert": "none", "auto": True, "group": "trigger"}]
+    for n in trig_names:
+        out.append({"id": f"trg_{_trig_col(n)[5:]}_n", "label": f"Trigger {n}: hits", "agg": "sum",
+                    "column": _trig_col(n), "format": "int", "alert": "none", "auto": True,
+                    "group": "trigger", "trigger": n, "hidden": True})
+    return out
+
+
+# --------------------------------------------------------------------------
+# Metrics
+# --------------------------------------------------------------------------
+
+def all_metrics(cfg: dict, trig_names, lever_info) -> list[dict]:
+    ms = list(cfg["metrics"])
+    ids = {m["id"] for m in ms}
+    for m in trigger_metrics(trig_names) + lever_metrics(cfg, lever_info):
+        if m["id"] not in ids:
+            ms.append(m)
+            ids.add(m["id"])
+    return ms
+
+
+def _base_agg_expr(m: dict):
+    cond = where_expr(m.get("where"), m.get("logic", "all"))
+    agg = m["agg"]
+    if agg == "count":
+        return F.sum(F.when(cond, 1).otherwise(0))
+    c = F.col(m["column"])
+    v = F.when(cond, c)
+    if agg == "count_distinct":
+        return F.countDistinct(v)
+    if agg == "sum":
+        return F.sum(v.cast("double"))
+    if agg == "mean":
+        return F.avg(v.cast("double"))
+    if agg == "min":
+        return F.min(v)
+    if agg == "max":
+        return F.max(v)
+    if agg == "median":
+        return F.percentile_approx(v.cast("double"), 0.5)
+    raise ValueError(agg)
+
+
+def compute_metrics(df: DataFrame, metrics: list[dict], group_cols: list[str]) -> pd.DataFrame:
+    """Aggregate every metric by group_cols (+ WEEK). Returns a wide pandas frame."""
+    base = [m for m in metrics if m["agg"] in BASE_AGGS]
+    exprs = [_base_agg_expr(m).alias(m["id"]) for m in base]
+    pdf = df.groupBy(*(group_cols + ["WEEK"])).agg(*exprs).toPandas()
+    for m in base:
+        pdf[m["id"]] = pd.to_numeric(pdf[m["id"]], errors="coerce")
+    _add_derived_metrics(pdf, metrics)
+    pdf["WEEK"] = pd.to_datetime(pdf["WEEK"])
+    return pdf
+
+
+def _add_derived_metrics(pdf: pd.DataFrame, metrics: list[dict]):
+    pending = [m for m in metrics if m["agg"] in DERIVED_AGGS]
+    for _ in range(len(pending) + 1):
+        left = []
+        for m in pending:
+            a, b = (m.get("numerator"), m.get("denominator")) if m["agg"] == "ratio" else (m.get("left"), m.get("right"))
+            if a in pdf.columns and b in pdf.columns:
+                if m["agg"] == "ratio":
+                    den = pdf[b].where(pdf[b] != 0)
+                    pdf[m["id"]] = pdf[a] / den
+                else:
+                    pdf[m["id"]] = pdf[a] - pdf[b]
+            else:
+                left.append(m)
+        pending = left
+        if not pending:
+            break
+    for m in pending:
+        pdf[m["id"]] = float("nan")
+
+
+def apply_maturity(pdf: pd.DataFrame, metrics: list[dict], max_date) -> None:
+    """Blank out metrics whose cohort is too young to have matured (FPD30, FPD60...)."""
+    max_date = pd.Timestamp(max_date)
+    for m in metrics:
+        days = m.get("maturity_days")
+        if days:
+            cutoff = max_date - pd.Timedelta(days=int(days) + 6)
+            pdf.loc[pdf["WEEK"] > cutoff, m["id"]] = float("nan")
+
+
+def segment_label(row, cols) -> str:
+    if not cols:
+        return "All"
+    return " | ".join(f"{c}={row[c]}" for c in cols)
+
+
+def to_long(pdf: pd.DataFrame, dim: dict, metrics: list[dict]) -> pd.DataFrame:
+    cols = dim.get("columns", [])
+    p = pdf.copy()
+    p["segment"] = p.apply(lambda r: segment_label(r, cols), axis=1) if len(p) else []
+    ids = [m["id"] for m in metrics if m["id"] in p.columns]
+    long = p.melt(id_vars=["segment", "WEEK"] + cols, value_vars=ids, var_name="metric", value_name="value")
+    long["dimension"] = dim["name"]
+    return long
+
+
+# --------------------------------------------------------------------------
+# Baselines and status
+# --------------------------------------------------------------------------
+
+def _week_start(day, week_start: str = "monday") -> pd.Timestamp:
+    """Any date -> the first day of its week, so any day in the week of interest can be given."""
+    ts = pd.Timestamp(day).normalize()
+    back = ts.weekday() if week_start.lower() != "sunday" else (ts.weekday() + 1) % 7
+    return ts - pd.Timedelta(days=back)
+
+
+def pick_report_week(pdf_all: pd.DataFrame, cfg: dict, max_date) -> pd.Timestamp:
+    rw = cfg["time"].get("report_week")
+    if rw:
+        return _week_start(rw, cfg["time"].get("week_start", "monday"))
+    weeks = sorted(pdf_all["WEEK"].dropna().unique())
+    if not weeks:
+        raise ValueError("No data in the selected window.")
+    last = pd.Timestamp(weeks[-1])
+    # the last week is partial if data stops before its Sunday
+    if pd.Timestamp(max_date) < last + pd.Timedelta(days=6) and len(weeks) > 1:
+        return pd.Timestamp(weeks[-2])
+    return last
+
+
+def evaluate(long: pd.DataFrame, metrics: list[dict], cfg: dict, report_week: pd.Timestamp) -> pd.DataFrame:
+    """For the report week: value, baseline, change and status per segment and metric."""
+    a = cfg["alerts"]
+    nb = int(cfg["time"].get("baseline_weeks", 4))
+    mdef = {m["id"]: m for m in metrics}
+    vol_metric = a.get("volume_metric")
+    min_vol = float(a.get("min_volume", 0) or 0)
+    rows = []
+    for (dim, seg, met), g in long.groupby(["dimension", "segment", "metric"], sort=False):
+        m = mdef.get(met, {})
+        g = g.sort_values("WEEK")
+        cur = g.loc[g["WEEK"] == report_week, "value"]
+        cur = float(cur.iloc[0]) if len(cur) and pd.notna(cur.iloc[0]) else float("nan")
+        hist = g.loc[g["WEEK"] < report_week].dropna(subset=["value"]).tail(nb)["value"]
+        base = float(hist.mean()) if len(hist) else float("nan")
+        sd = float(hist.std()) if len(hist) > 1 else float("nan")
+        change_abs = cur - base if not (math.isnan(cur) or math.isnan(base)) else float("nan")
+        change_pct = change_abs / _abs(base) if base not in (0,) and not math.isnan(change_abs) and base != 0 else (float("inf") if change_abs and change_abs > 0 and base == 0 else float("nan"))
+        rows.append({"dimension": dim, "segment": seg, "metric": met, "value": cur, "baseline": base,
+                     "baseline_sd": sd, "change_abs": change_abs, "change_pct": change_pct,
+                     "weeks_in_baseline": int(len(hist))})
+    ev = pd.DataFrame(rows)
+    if ev.empty:
+        return ev
+    # volume per segment for the minimum volume rule
+    if vol_metric:
+        vol = ev[ev["metric"] == vol_metric][["dimension", "segment", "value"]].rename(columns={"value": "volume"})
+        ev = ev.merge(vol, on=["dimension", "segment"], how="left")
+    else:
+        ev["volume"] = float("nan")
+
+    def status(r):
+        m = mdef.get(r["metric"], {})
+        direction = m.get("alert", "none")
+        if direction == "none":
+            return "info"
+        if math.isnan(r["value"]) or math.isnan(r["baseline"]):
+            return "no_data"
+        if min_vol and (pd.isna(r["volume"]) or r["volume"] < min_vol):
+            return "low_volume"
+        ch = r["change_pct"]
+        if direction == "up":
+            s = ch
+        elif direction == "down":
+            s = -ch
+        else:
+            s = _abs(ch)
+        min_abs = float(m.get("min_abs", 0) or 0)
+        if _abs(r["change_abs"]) < min_abs:
+            return "green"
+        red = float(m.get("red_pct", a["red_pct"]))
+        amber = float(m.get("amber_pct", a["amber_pct"]))
+        if s >= red:
+            return "red"
+        if s >= amber:
+            return "amber"
+        if s >= amber * float(a.get("watch_ratio", 0.7)):
+            return "watch"
+        return "green"
+
+    ev["z"] = _z_scores(ev, mdef, nb)
+    look_val = {(r.dimension, r.segment, r.metric): r.value for r in ev.itertuples()}
+    z_red, z_amber = float(a.get("z_red", 3)), float(a.get("z_amber", 2))
+
+    def gated(r):
+        st = status(r)
+        if st not in ("red", "amber", "watch") or pd.isna(r["z"]):
+            return st
+        direction = mdef.get(r["metric"], {}).get("alert", "none")
+        z = r["z"] if direction == "up" else (-r["z"] if direction == "down" else _abs(r["z"]))
+        # a move only counts if it is too big to be noise for this volume
+        m = mdef.get(r["metric"], {})
+        if m.get("agg") == "ratio" and m.get("format") == "pct":
+            num = look_val.get((r["dimension"], r["segment"], m.get("numerator")))
+            if num is not None and not pd.isna(num) and num < float(a.get("min_events", 5)):
+                return "watch"  # too few cases behind the rate to call it
+        if st == "red" and z < z_red:
+            st = "amber"
+        if st == "amber" and z < z_amber:
+            st = "watch"
+        if st == "watch" and z < z_amber * float(a.get("watch_ratio", 0.7)):
+            st = "green"
+        return st
+
+    ev["status"] = ev.apply(gated, axis=1)
+    return ev
+
+
+def _z_scores(ev: pd.DataFrame, mdef: dict, nb: int) -> list:
+    """How unusual the move is given the volume behind it.
+    Proportions (ratio metrics shown as %): binomial z with the denominator as n.
+    Counts: Poisson z. Anything else: no z, so only the % thresholds apply."""
+    look = {(r.dimension, r.segment, r.metric): r for r in ev.itertuples()}
+    out = []
+    for r in ev.itertuples():
+        m = mdef.get(r.metric, {})
+        z = float("nan")
+        try:
+            if m.get("agg") == "ratio" and m.get("format") == "pct":
+                d = look.get((r.dimension, r.segment, m.get("denominator")))
+                n = d.value if d is not None else float("nan")
+                nbase = d.baseline if d is not None else float("nan")
+                if n and n > 0 and not math.isnan(r.baseline):
+                    floor = 0.5 / (_max(nbase, 1) * nb + 1)
+                    p0 = _min(_max(r.baseline, floor), 1 - floor)
+                    z = (r.value - p0) / math.sqrt(p0 * (1 - p0) / n)
+            elif m.get("agg") == "count" and not math.isnan(r.baseline):
+                z = (r.value - r.baseline) / math.sqrt(_max(r.baseline, 1))
+        except Exception:
+            pass
+        out.append(z)
+    return out
+
+
+def segment_status(ev: pd.DataFrame) -> pd.DataFrame:
+    rank = {"red": 3, "amber": 2, "watch": 1, "green": 0}
+    e = ev[ev["status"].isin(rank)].copy()
+    e["rank"] = e["status"].map(rank)
+    if e.empty:
+        return pd.DataFrame(columns=["dimension", "segment", "status", "drivers"])
+    out = []
+    for (dim, seg), g in e.groupby(["dimension", "segment"], sort=False):
+        top = int(g["rank"].max())
+        st = {3: "red", 2: "amber", 1: "watch", 0: "green"}[top]
+        drivers = g[g["rank"] == top]["metric"].tolist() if top >= 1 else []
+        out.append({"dimension": dim, "segment": seg, "status": st, "drivers": drivers})
+    return pd.DataFrame(out)
+
+
+# --------------------------------------------------------------------------
+# Strategy change detection
+# --------------------------------------------------------------------------
+
+def psi_table(df: DataFrame, cfg: dict, report_week, seg_cols: list[str]) -> pd.DataFrame:
+    """Population stability index of the score mix, report week vs baseline weeks,
+    for applicants and for the approved population."""
+    s = cfg.get("strategy", {})
+    score = s.get("score_column")
+    if not score:
+        return pd.DataFrame()
+    nb = int(cfg["time"].get("baseline_weeks", 4))
+    rw = pd.Timestamp(report_week).date()
+    base_start = (pd.Timestamp(report_week) - pd.Timedelta(weeks=nb)).date()
+    ref = df.where((F.col("WEEK") >= F.lit(base_start)) & (F.col("WEEK") < F.lit(rw)) & F.col(score).isNotNull())
+    bins = int(s.get("psi_bins", 10))
+    probs = [i / bins for i in range(1, bins)]
+    edges = ref.approxQuantile(score, probs, 0.001) if ref.head(1) else []
+    edges = sorted(set(edges))
+    bucket = F.lit(0)
+    for i, e in enumerate(edges):
+        bucket = F.when(F.col(score) > e, F.lit(i + 1)).otherwise(bucket)
+    sub = (df.where(((F.col("WEEK") >= F.lit(base_start)) & (F.col("WEEK") <= F.lit(rw))) & F.col(score).isNotNull())
+             .withColumn("__period", F.when(F.col("WEEK") == F.lit(rw), "current").otherwise("reference"))
+             .withColumn("__bucket", bucket))
+    pops = [("applicants", F.lit(True))]
+    if s.get("approved_where"):
+        pops.append(("approved", where_expr(s["approved_where"])))
+    out = []
+    for pop, cond in pops:
+        h = (sub.where(cond).groupBy(*(seg_cols + ["__period", "__bucket"])).count().toPandas())
+        if h.empty:
+            continue
+        h["segment"] = h.apply(lambda r: segment_label(r, seg_cols), axis=1)
+        for seg, g in h.groupby("segment"):
+            piv = g.pivot_table(index="__bucket", columns="__period", values="count", aggfunc="sum").fillna(0)
+            if "current" not in piv or "reference" not in piv:
+                continue
+            c = piv["current"] / _max(piv["current"].sum(), 1)
+            r = piv["reference"] / _max(piv["reference"].sum(), 1)
+            eps = 1e-4
+            psi = float((((c + eps) - (r + eps)) * ((c + eps) / (r + eps)).apply(math.log)).sum())
+            out.append({"segment": seg, "population": pop, "psi": psi,
+                        "n_current": int(piv["current"].sum()), "n_reference": int(piv["reference"].sum())})
+    t = pd.DataFrame(out)
+    if not t.empty:
+        mod, maj = float(s.get("psi_moderate", 0.1)), float(s.get("psi_major", 0.25))
+        t["level"] = t["psi"].apply(lambda x: "major" if x >= maj else ("moderate" if x >= mod else "stable"))
+    return t
+
+
+def change_log(long: pd.DataFrame, cfg: dict, report_week, dim_name: str) -> pd.DataFrame:
+    """Inferred change log: for each step metric and segment, the week with the
+    biggest jump between the 2 weeks before and the 2 weeks from that date."""
+    s = cfg.get("strategy", {})
+    step_metrics = list(s.get("step_metrics", []) or [])
+    for lv in s.get("levers", []) or []:
+        step_metrics += [f"lever_{lv['name']}_mean", f"lever_{lv['name']}_edge_share"]
+    thr = float(s.get("step_threshold_pct", 0.1))
+    win = int(s.get("step_window_weeks", 2))
+    out = []
+    sub = long[(long["dimension"] == dim_name) & (long["metric"].isin(step_metrics)) & (long["WEEK"] <= report_week)]
+    for (seg, met), g in sub.groupby(["segment", "metric"]):
+        g = g.dropna(subset=["value"]).sort_values("WEEK").reset_index(drop=True)
+        best = None
+        for i in range(win, len(g) - win + 1):
+            before = g.loc[i - win:i - 1, "value"].mean()
+            after = g.loc[i:i + win - 1, "value"].mean()
+            if before == 0 or pd.isna(before):
+                continue
+            rel = (after - before) / _abs(before)
+            if best is None or _abs(rel) > _abs(best[1]):
+                best = (g.loc[i, "WEEK"], rel, before, after)
+        # also test a step in the last weeks (fewer than win weeks after)
+        if len(g) > win:
+            before = g.iloc[:-1].tail(win)["value"].mean()
+            after = g.iloc[-1]["value"]
+            if before and not pd.isna(before):
+                rel = (after - before) / _abs(before)
+                if best is None or _abs(rel) > _abs(best[1]):
+                    best = (g.iloc[-1]["WEEK"], rel, before, after)
+        if best and _abs(best[1]) >= thr:
+            out.append({"segment": seg, "metric": met, "change_week": best[0].strftime("%Y-%m-%d"),
+                        "before": float(best[2]), "after": float(best[3]), "change_pct": float(best[1])})
+    return pd.DataFrame(out)
+
+
+# --------------------------------------------------------------------------
+# Investigation
+# --------------------------------------------------------------------------
+
+def _seg_filter(seg: str):
+    if seg == "All":
+        return F.lit(True)
+    e = None
+    for part in seg.split(" | "):
+        k, v = part.split("=", 1)
+        x = F.col(k).cast("string") == F.lit(v)
+        e = x if e is None else (e & x)
+    return e
+
+
+def _seg_dict(seg: str) -> dict:
+    if seg == "All":
+        return {}
+    return dict(p.split("=", 1) for p in seg.split(" | "))
+
+
+def investigate(df: DataFrame, cfg: dict, metrics: list[dict], ev: pd.DataFrame, seg_stat: pd.DataFrame,
+                report_week, trig_names: list[str]) -> list[dict]:
+    inv = cfg.get("investigation", {})
+    statuses = inv.get("statuses", ["red"])
+    max_seg = int(inv.get("max_segments", 15))
+    drill_cols = inv.get("drill_columns", []) or []
+    top_n = int(inv.get("top_n", 5))
+    nb = int(cfg["time"].get("baseline_weeks", 4))
+    mdef = {m["id"]: m for m in metrics}
+    rw = pd.Timestamp(report_week)
+    base_start = (rw - pd.Timedelta(weeks=nb)).date()
+    flagged = seg_stat[seg_stat["status"].isin(statuses)].copy()
+    if flagged.empty:
+        return []
+    flagged["rank"] = flagged["status"].map(STATUS_RANK)
+    # rank segments by the size of their worst move
+    def sev(r):
+        e = ev[(ev["dimension"] == r["dimension"]) & (ev["segment"] == r["segment"]) & (ev["metric"].isin(r["drivers"]))]
+        return float(e["change_pct"].replace([float("inf")], 10).abs().max() or 0)
+    flagged["severity"] = flagged.apply(sev, axis=1)
+    flagged = flagged.sort_values(["rank", "severity"], ascending=False).head(max_seg)
+    window = df.where((F.col("WEEK") >= F.lit(base_start)) & (F.col("WEEK") <= F.lit(rw.date())))
+    window.cache()
+    hist_cols = inv.get("history_columns", {}) or {}
+    findings = []
+    for _, r in flagged.iterrows():
+        seg = r["segment"]
+        sdf = window.where(_seg_filter(seg))
+        f = {"dimension": r["dimension"], "segment": seg, "status": r["status"], "drivers": r["drivers"],
+             "moves": [], "drill": [], "clusters": [], "triggers": []}
+        for met in r["drivers"]:
+            e = ev[(ev["dimension"] == r["dimension"]) & (ev["segment"] == seg) & (ev["metric"] == met)].iloc[0]
+            f["moves"].append({"metric": met, "label": mdef.get(met, {}).get("label", met), "value": _num(e["value"]),
+                               "baseline": _num(e["baseline"]), "change_pct": _num(e["change_pct"])})
+        # which metric to attribute: numerator of the first ratio driver, or the driver itself
+        drv = mdef.get(r["drivers"][0], {}) if r["drivers"] else {}
+        attr = drv.get("numerator") if drv.get("agg") == "ratio" else drv.get("id")
+        seg_cols = list(_seg_dict(seg).keys())
+        for dc in drill_cols:
+            if dc in seg_cols:
+                continue
+            pdf = compute_metrics(sdf.where(F.col(dc).isNotNull()), metrics, [dc])
+            if pdf.empty:
+                continue
+            cur = pdf[pdf["WEEK"] == rw].set_index(dc)
+            base = pdf[pdf["WEEK"] < rw].groupby(dc).mean(numeric_only=True)
+            keys = set(cur.index) | set(base.index)
+            rows = []
+            for k in keys:
+                cv = cur[attr].get(k, 0) if attr in cur else 0
+                bv = base[attr].get(k, 0) if attr in base else 0
+                cv = 0 if pd.isna(cv) else cv
+                bv = 0 if pd.isna(bv) else bv
+                row = {"value": str(k), "current": float(cv), "baseline_avg": float(bv), "delta": float(cv - bv)}
+                if drv.get("agg") == "ratio" and drv["id"] in cur:
+                    rv = cur[drv["id"]].get(k)
+                    row["driver_value"] = _num(rv)
+                rows.append(row)
+            rows.sort(key=lambda x: x["delta"], reverse=True)
+            top = rows[:top_n]
+            hc = hist_cols.get(dc) or []
+            if hc and top:
+                vals = [t["value"] for t in top]
+                hp = (window.where(F.col(dc).cast("string").isin(vals))
+                      .groupBy(F.col(dc).cast("string").alias("k"))
+                      .agg(*[F.max(F.col(h)).cast("string").alias(h) for h in hc]).toPandas().set_index("k"))
+                for t in top:
+                    if t["value"] in hp.index:
+                        t["history"] = {h: (None if pd.isna(hp.loc[t["value"], h]) else str(hp.loc[t["value"], h])) for h in hc}
+            total = _sum(_max(x["delta"], 0) for x in rows) or 1
+            for t in top:
+                t["share_of_increase"] = _max(t["delta"], 0) / total
+            f["drill"].append({"column": dc, "attributed_metric": attr, "top": top})
+        # clusters of shared identifiers in the report week
+        cur_df = sdf.where(F.col("WEEK") == F.lit(rw.date()))
+        fraud_col = inv.get("fraud_flag_column")
+        for cc in inv.get("cluster_columns", []) or []:
+            minc = int(inv.get("cluster_min_count", 3))
+            w = Window.partitionBy(cc)
+            cl = cur_df.where(F.col(cc).isNotNull()).withColumn("__n", F.count(F.lit(1)).over(w)).where(F.col("__n") >= minc)
+            aggs = [F.countDistinct(cc).alias("clusters"), F.count(F.lit(1)).alias("applications"), F.max("__n").alias("largest")]
+            if fraud_col:
+                aggs.append(F.avg(F.col(fraud_col).cast("double")).alias("fraud_signal_rate"))
+            res = cl.agg(*aggs).collect()[0].asDict()
+            res = {k: _num(v) for k, v in res.items()}
+            res["column"] = cc
+            f["clusters"].append(res)
+        # triggers: hits this week vs baseline average
+        if trig_names:
+            tcols = [_trig_col(n) for n in trig_names]
+            tp = (sdf.groupBy(F.when(F.col("WEEK") == F.lit(rw.date()), "current").otherwise("baseline").alias("p"))
+                  .agg(*[F.sum(F.col(c)).alias(c) for c in tcols]).toPandas().set_index("p"))
+            rows = []
+            for n, c in zip(trig_names, tcols):
+                cv = float(tp.loc["current", c]) if "current" in tp.index else 0.0
+                bv = float(tp.loc["baseline", c]) / nb if "baseline" in tp.index else 0.0
+                rows.append({"trigger": n, "current": cv, "baseline_avg": bv, "delta": cv - bv})
+            rows.sort(key=lambda x: x["delta"], reverse=True)
+            f["triggers"] = rows[:top_n]
+        findings.append(f)
+    window.unpersist()
+    return findings
+
+
+def write_sample(df: DataFrame, cfg: dict, findings: list[dict], report_week, path: str):
+    """Restricted output: application ids for the investigation team. Never goes in the results file."""
+    inv = cfg.get("investigation", {})
+    n = int(inv.get("sample_size", 0) or 0)
+    idc = inv.get("sample_id_column")
+    if not n or not idc or not findings:
+        return None
+    rank_col = inv.get("sample_rank_column")
+    base = df.where(F.col("WEEK") == F.lit(pd.Timestamp(report_week).date()))
+    cond = None
+    for f in findings:
+        x = _seg_filter(f["segment"])
+        cond = x if cond is None else (cond | x)
+    s = base.where(cond)
+    if inv.get("sample_where"):
+        s = s.where(where_expr(inv["sample_where"]))
+    if rank_col:
+        s = s.orderBy(F.col(rank_col).desc_nulls_last())
+    s.select(idc).limit(n).toPandas().to_csv(path, index=False)
+    return path
+
+
+# --------------------------------------------------------------------------
+# Classification
+# --------------------------------------------------------------------------
+
+def classify(findings: list[dict], ev: pd.DataFrame, psi: pd.DataFrame, clog: pd.DataFrame, cfg: dict, report_week) -> None:
+    s = cfg.get("strategy", {})
+    inv = cfg.get("investigation", {})
+    fraud_metrics = set(inv.get("fraud_signal_metrics", []) or [])
+    nb = int(cfg["time"].get("baseline_weeks", 4))
+    lag = int(s.get("default_lag_weeks", 6))
+    recent = pd.Timestamp(report_week) - pd.Timedelta(weeks=nb + lag)
+    for f in findings:
+        sd = _seg_dict(f["segment"])
+        # strategy evidence: PSI or a step on a parent segment (same product etc.)
+        def parent_match(seg):
+            d = _seg_dict(seg)
+            return all(sd.get(k) == v for k, v in d.items())
+        strat = []
+        if not psi.empty:
+            p = psi[psi["segment"].apply(parent_match) & (psi["level"] != "stable")]
+            strat += [f"PSI {r.population} {r.psi:.2f} ({r.level}) on {r.segment}" for r in p.itertuples()]
+        weak = []
+        if not clog.empty:
+            c = clog[clog["segment"].apply(parent_match)]
+            c = c[pd.to_datetime(c["change_week"]) >= recent]
+            for r in c.itertuples():
+                line = f"{r.metric} stepped {r.change_pct:+.0%} in week of {r.change_week} on {r.segment}"
+                # a lever moving alone can be fraudsters choosing the easiest terms: weak evidence
+                (weak if str(r.metric).startswith("lever_") else strat).append(line)
+        fraud = []
+        e = ev[(ev["segment"] == f["segment"]) & (ev["metric"].isin(fraud_metrics)) & (ev["status"].isin(["red", "amber"]))]
+        fraud += [f"{r.metric} {r.status} ({_pct(r.change_pct)} vs baseline)" for r in e.itertuples()]
+        for cl in f.get("clusters", []):
+            if (cl.get("clusters") or 0) > 0:
+                fraud.append(f"{int(cl['clusters'])} shared {cl['column']} clusters covering {int(cl['applications'] or 0)} applications")
+        if strat and fraud:
+            cause = "Both: strategy change and fraud"
+        elif strat:
+            cause = "Likely underwriting change"
+        elif fraud:
+            cause = "Likely fraud attack"
+        elif weak:
+            cause = "Possible underwriting change (product terms moved)"
+        else:
+            cause = "Unclear"
+        f["cause"] = cause
+        f["evidence"] = {"strategy": strat[:6], "fraud": fraud[:6], "terms_moved": weak[:6]}
+
+
+def _pct(x):
+    try:
+        return f"{x:+.0%}"
+    except Exception:
+        return "n/a"
+
+
+# --------------------------------------------------------------------------
+# Actions: did blocks and sanctions work?
+# --------------------------------------------------------------------------
+
+def evaluate_actions(df: DataFrame, cfg: dict, metrics: list[dict], report_week) -> list[dict]:
+    out = []
+    mdef = {m["id"]: m for m in metrics}
+    for a in cfg.get("actions", []) or []:
+        ent, dcol = a["entity_column"], a["date_column"]
+        tcol = a.get("type_column")
+        met = a.get("metric")
+        win = int(a.get("window_weeks", 4))
+        m = mdef.get(met)
+        if not m:
+            continue
+        need = [m] if m["agg"] in BASE_AGGS else [mdef[m.get("numerator") or m.get("left")], mdef[m.get("denominator") or m.get("right")], m]
+        vol = mdef.get(cfg["alerts"].get("volume_metric"))
+        if vol and vol not in need:
+            need = [vol] + need
+        d = (df.where(F.col(dcol).isNotNull())
+               .withColumn("__adate", F.to_date(F.col(dcol)))
+               .withColumn("__weeks", F.floor(F.datediff(F.col("__date"), F.col("__adate")) / 7))
+               .where((F.col("__weeks") >= -win) & (F.col("__weeks") < win))
+               .withColumn("__period", F.when(F.col("__weeks") < 0, "before").otherwise("after")))
+        gcols = [ent, "__adate", "__period"] + ([tcol] if tcol else [])
+        base = [x for x in need if x["agg"] in BASE_AGGS]
+        pdf = d.groupBy(*gcols).agg(*[_base_agg_expr(x).alias(x["id"]) for x in base]).toPandas()
+        if pdf.empty:
+            out.append({"name": a.get("name", ent), "entities": [], "summary": []})
+            continue
+        _add_derived_metrics(pdf, need)
+        idx = [ent, "__adate"] + ([tcol] if tcol else [])
+        piv = pdf.pivot_table(index=idx, columns="__period", values=[x["id"] for x in need], aggfunc="first")
+        ents = []
+        for key, row in piv.iterrows():
+            key = key if isinstance(key, tuple) else (key,)
+            e = {"entity": str(key[0]), "action_date": str(key[1]), "type": str(key[2]) if tcol else None,
+                 "before": _num(row.get((met, "before"))), "after": _num(row.get((met, "after")))}
+            if vol:
+                e["volume_before"] = _num(row.get((vol["id"], "before")))
+                e["volume_after"] = _num(row.get((vol["id"], "after")))
+            dirn = m.get("alert", "up")
+            if e["before"] is not None and e["after"] is not None:
+                if e["after"] == e["before"]:
+                    e["improved"] = None
+                else:
+                    better = e["after"] < e["before"] if dirn in ("up", "both") else e["after"] > e["before"]
+                    e["improved"] = bool(better)
+            ents.append(e)
+        summ = []
+        df_e = pd.DataFrame(ents)
+        if not df_e.empty:
+            grp = df_e.groupby("type", dropna=False) if tcol else [("all", df_e)]
+            for t, g in grp:
+                summ.append({"type": str(t), "actions": int(len(g)),
+                             "avg_before": _num(g["before"].mean()), "avg_after": _num(g["after"].mean()),
+                             "improved_share": _num(g["improved"].dropna().astype(float).mean()) if "improved" in g and g["improved"].notna().any() else None})
+        # displacement: volume at neighbours of the blocked entity
+        disp = []
+        nc = a.get("neighbor_column")
+        if nc:
+            acts = df.where(F.col(dcol).isNotNull()).groupBy(ent).agg(F.min(F.to_date(F.col(dcol))).alias("adate"),
+                                                                      F.first(nc, ignorenulls=True).alias("nb"))
+            j = (df.join(acts.select(F.col("nb").alias(nc), F.col(ent).alias("__blocked"), "adate"), on=nc)
+                   .where(F.col(ent).cast("string") != F.col("__blocked").cast("string"))
+                   .withColumn("__weeks", F.floor(F.datediff(F.col("__date"), F.col("adate")) / 7))
+                   .where((F.col("__weeks") >= -win) & (F.col("__weeks") < win))
+                   .withColumn("__period", F.when(F.col("__weeks") < 0, "before").otherwise("after")))
+            dp = j.groupBy("__blocked", "__period").count().toPandas()
+            if not dp.empty:
+                dpv = dp.pivot_table(index="__blocked", columns="__period", values="count", aggfunc="sum").fillna(0)
+                for k, rr in dpv.iterrows():
+                    b, af = float(rr.get("before", 0)), float(rr.get("after", 0))
+                    disp.append({"blocked_entity": str(k), "neighbour_apps_before": b / win, "neighbour_apps_after": af / win,
+                                 "change_pct": _num((af - b) / b) if b else None})
+                disp.sort(key=lambda x: (x["change_pct"] or 0), reverse=True)
+        out.append({"name": a.get("name", ent), "entity_column": ent, "metric": met, "window_weeks": win,
+                    "summary": summ, "entities": sorted(ents, key=lambda x: x["action_date"], reverse=True)[:50],
+                    "displacement": disp[:20]})
+    return out
+
+
+# --------------------------------------------------------------------------
+# Incidents: merge, rank, status
+# --------------------------------------------------------------------------
+
+def build_incidents(findings: list[dict], ev: pd.DataFrame, cfg: dict, report_week, history: dict | None) -> list[dict]:
+    ic = cfg.get("incidents", {})
+    exp_m = ic.get("exposure_metric")
+    lik_m = ic.get("likelihood_metric")
+    vol_m = cfg["alerts"].get("volume_metric")
+
+    def mval(seg, met, col="value"):
+        if not met:
+            return None
+        e = ev[(ev["segment"] == seg) & (ev["metric"] == met)]
+        return _num(e.iloc[0][col]) if len(e) else None
+
+    # merge: a finding whose segment sits inside another finding's segment joins it;
+    # findings sharing a top drill entity join each other
+    groups: list[list[dict]] = []
+    for f in findings:
+        merge_on = set(cfg.get("investigation", {}).get("merge_on", []) or [])
+        f["_entities"] = {(d["column"], t["value"]) for d in f["drill"] for t in d["top"][:2]
+                          if t["delta"] > 0 and d["column"] in merge_on}
+        # nesting is judged on every drill column, merging across segments only on merge_on columns
+        f["_drill_top"] = {(d["column"], t["value"]) for d in f["drill"] for t in d["top"][:2] if t["delta"] > 0}
+        placed = False
+        for g in groups:
+            for h in g:
+                a, b = _seg_dict(f["segment"]), _seg_dict(h["segment"])
+                def explains(parent, pd_, child_d):
+                    if not all(child_d.get(k) == v for k, v in pd_.items()):
+                        return False
+                    extra = {(k, v) for k, v in child_d.items() if k not in pd_}
+                    return bool(extra) and extra <= parent["_drill_top"]
+                nested = explains(h, b, a) or explains(f, a, b)
+                if nested or (f["_entities"] & h["_entities"]):
+                    g.append(f)
+                    placed = True
+                    break
+            if placed:
+                break
+        if not placed:
+            groups.append([f])
+    incs = []
+    for g in groups:
+        g.sort(key=lambda x: len(_seg_dict(x["segment"])))
+        lead = g[0]
+        exposure = mval(lead["segment"], exp_m) or 0.0
+        lik = mval(lead["segment"], lik_m)
+        lik = lik if lik is not None else 1.0
+        vol_now, vol_base = mval(lead["segment"], vol_m), mval(lead["segment"], vol_m, "baseline")
+        growth = (vol_now / vol_base - 1) if vol_now and vol_base else 0.0
+        el = exposure * lik * (1 + _max(growth, 0))
+        key = lead["segment"]
+        incs.append({"key": key, "segments": [x["segment"] for x in g], "status_flag": lead["status"],
+                     "cause": lead.get("cause"), "evidence": lead.get("evidence"),
+                     "moves": lead["moves"], "drill": lead["drill"], "clusters": lead["clusters"],
+                     "triggers": lead["triggers"], "exposure": exposure, "likelihood": lik,
+                     "growth": growth, "expected_loss": el,
+                     "entities": sorted(f"{c}={v}" for x in g for c, v in x["_entities"])})
+    for f in findings:
+        f.pop("_entities", None)
+        f.pop("_drill_top", None)
+    incs.sort(key=lambda x: x["expected_loss"], reverse=True)
+    # status against history
+    rw = pd.Timestamp(report_week).strftime("%Y-%m-%d")
+    contained_w = int(ic.get("contained_weeks", 2))
+    close_w = int(ic.get("close_weeks", 6))
+    hist = (history or {}).get("incidents", {})
+    new_hist = {}
+    current_keys = set()
+    for inc in incs:
+        h = None
+        for k, hv in hist.items():
+            if k == inc["key"] or set(hv.get("entities", [])) & set(inc["entities"]):
+                h = (k, hv)
+                break
+        if h:
+            inc["status"] = "ongoing"
+            inc["first_seen"] = h[1].get("first_seen", rw)
+            current_keys.add(h[0])
+        else:
+            inc["status"] = "new"
+            inc["first_seen"] = rw
+        new_hist[inc["key"]] = {"first_seen": inc["first_seen"], "last_flagged": rw, "quiet_weeks": 0,
+                                "entities": inc["entities"], "cause": inc["cause"], "status": inc["status"]}
+    for k, hv in hist.items():
+        if k in current_keys or k in new_hist:
+            continue
+        if hv.get("status") == "closed":
+            continue
+        q = int(hv.get("quiet_weeks", 0)) + 1
+        st = "closed" if q >= close_w else ("contained" if q >= contained_w else "ongoing (quiet)")
+        new_hist[k] = {**hv, "quiet_weeks": q, "status": st}
+    return incs, {"report_week": rw, "incidents": new_hist}
+
+
+# --------------------------------------------------------------------------
+# Run
+# --------------------------------------------------------------------------
+
+def _num(x):
+    try:
+        if x is None:
+            return None
+        x = float(x)
+        if math.isnan(x) or math.isinf(x):
+            return None
+        return x
+    except Exception:
+        return None
+
+
+def _records(pdf: pd.DataFrame) -> list[dict]:
+    if pdf is None or pdf.empty:
+        return []
+    p = pdf.copy()
+    for c in p.columns:
+        if pd.api.types.is_datetime64_any_dtype(p[c]):
+            p[c] = p[c].dt.strftime("%Y-%m-%d")
+    recs = p.to_dict(orient="records")
+    for r in recs:
+        for k, v in r.items():
+            if isinstance(v, float):
+                r[k] = _num(v)
+    return recs
+
+
+def run(config, spark: SparkSession | None = None, out_path: str | None = None,
+        history_path: str | None = None, df: DataFrame | None = None, sample_path: str | None = None,
+        report_week: str | None = None) -> dict:
+    """Run the full weekly pipeline and return (and optionally write) the results.
+
+    report_week: any date inside a past week to look back at that week as if it were
+    this week, judged against the baseline weeks just before it. In that review mode
+    the incident history is read but never overwritten, so the weekly run is not disturbed.
+    """
+    cfg = load_config(config)
+    review = bool(report_week)
+    if report_week:
+        cfg["time"]["report_week"] = str(report_week)
+    spark = spark or SparkSession.builder.getOrCreate()
+    raw = load_data(spark, cfg, df)
+    problems = validate_config(cfg, set(raw.columns))
+    if problems:
+        raise ValueError("Config problems:\n- " + "\n- ".join(problems))
+    data, trig_names, lever_info = prepare(raw, cfg)
+    data.cache()
+    max_date = data.agg(F.max("__date")).collect()[0][0]
+    metrics = all_metrics(cfg, trig_names, lever_info)
+
+    longs, wide_by_dim = [], {}
+    for dim in cfg["dimensions"]:
+        dsrc = data
+        if dim.get("drop_nulls", True):
+            for c in dim.get("columns", []):
+                dsrc = dsrc.where(F.col(c).isNotNull())
+        pdf = compute_metrics(dsrc, metrics, dim.get("columns", []))
+        apply_maturity(pdf, metrics, max_date)
+        wide_by_dim[dim["name"]] = pdf
+        longs.append(to_long(pdf, dim, metrics))
+    long = pd.concat(longs, ignore_index=True)
+    first_dim = cfg["dimensions"][0]["name"]
+    report_week = pick_report_week(wide_by_dim[first_dim], cfg, max_date)
+    long = long[long["WEEK"] <= report_week]
+
+    ev = evaluate(long, metrics, cfg, report_week)
+    seg_stat = segment_status(ev)
+
+    s = cfg.get("strategy", {})
+    sdim_name = s.get("dimension") or first_dim
+    sdim = next((d for d in cfg["dimensions"] if d["name"] == sdim_name), cfg["dimensions"][0])
+    psi = psi_table(data, cfg, report_week, sdim.get("columns", []))
+    clog = change_log(long, cfg, report_week, sdim["name"])
+
+    findings = investigate(data, cfg, metrics, ev, seg_stat, report_week, trig_names)
+    classify(findings, ev, psi, clog, cfg, report_week)
+
+    history = None
+    if history_path:
+        try:
+            with open(history_path, "r", encoding="utf-8") as fh:
+                history = json.load(fh)
+        except FileNotFoundError:
+            history = None
+    incidents, new_history = build_incidents(findings, ev, cfg, report_week, history)
+    actions = evaluate_actions(data, cfg, metrics, report_week)
+
+    if sample_path:
+        write_sample(data, cfg, findings, report_week, sample_path)
+
+    nb = int(cfg["time"].get("baseline_weeks", 4))
+    trend_dims = cfg.get("report", {}).get("trend_dimensions") or [first_dim]
+    trends = long[long["dimension"].isin(trend_dims)][["dimension", "segment", "WEEK", "metric", "value"]]
+
+    results = {
+        "engine_version": ENGINE_VERSION,
+        "generated_at": datetime.now().strftime("%Y-%m-%d %H:%M"),
+        "title": cfg.get("title", "Weekly fraud report"),
+        "review_mode": review or bool(cfg["time"].get("report_week")),
+        "report_week": report_week.strftime("%Y-%m-%d"),
+        "data_max_date": str(max_date),
+        "baseline_weeks": nb,
+        "metrics": [{k: m.get(k) for k in ("id", "label", "agg", "column", "numerator", "denominator", "left", "right",
+                                           "where", "format", "alert", "maturity_days", "group", "hidden", "auto")}
+                    for m in metrics],
+        "dimensions": cfg["dimensions"],
+        "thresholds": cfg["alerts"],
+        "triggers": trig_names,
+        "levers": {k: {kk: vv for kk, vv in v.items() if kk != "flag"} for k, v in lever_info.items()},
+        "segment_status": _records(seg_stat),
+        "evaluation": _records(ev),
+        "trends": _records(trends),
+        "psi": _records(psi),
+        "change_log": _records(clog),
+        "incidents": incidents,
+        "findings": findings,
+        "actions": actions,
+        "report": cfg.get("report", {}),
+        "config_summary": {"filters": cfg["filters"], "source": cfg.get("source", {}).get("table", "")},
+    }
+    results = json.loads(json.dumps(results, default=str))
+    if out_path:
+        with open(out_path, "w", encoding="utf-8") as fh:
+            json.dump(results, fh, ensure_ascii=False, indent=1)
+    if history_path and not review:
+        with open(history_path, "w", encoding="utf-8") as fh:
+            json.dump(new_history, fh, ensure_ascii=False, indent=1)
+    data.unpersist()
+    return results
+
+
+if __name__ == "__main__":
+    import argparse
+    ap = argparse.ArgumentParser(description="Weekly fraud monitoring engine")
+    ap.add_argument("config")
+    ap.add_argument("results")
+    ap.add_argument("history", nargs="?", default=None)
+    ap.add_argument("--week", default=None, help="any date in a past week to review that week")
+    args = ap.parse_args()
+    run(args.config, out_path=args.results, history_path=args.history, report_week=args.week)
+    print("Done:", args.results)
