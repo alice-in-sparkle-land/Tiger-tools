@@ -25,6 +25,8 @@ header.top h1{font-size:16px;margin:0;font-weight:600}
 .btn.danger{color:var(--red)}
 main{max-width:1180px;margin:0 auto;padding:20px}
 .layout{display:grid;grid-template-columns:220px 1fr;gap:20px}
+.layout>*{min-width:0}
+section.card table input{min-width:0;width:100%}
 @media (max-width:820px){.layout{grid-template-columns:1fr}nav.side{position:static!important;display:flex;flex-wrap:wrap;gap:4px}}
 nav.side{position:sticky;top:70px;align-self:start}
 nav.side a{display:block;padding:6px 10px;border-radius:6px;color:var(--fg);text-decoration:none;font-size:13px}
@@ -70,6 +72,7 @@ td.num,th.num{text-align:right}
 .sub{color:var(--muted);font-size:12.5px}
 .inc{border-left:4px solid var(--red);padding:12px 14px;background:var(--panel);border-radius:0 var(--radius) var(--radius) 0;border-top:1px solid var(--line);border-right:1px solid var(--line);border-bottom:1px solid var(--line);margin-bottom:12px}
 .inc.uw{border-left-color:var(--amber)}
+.inc .pill{white-space:normal}
 .inc h3{margin:0 0 6px;font-size:14.5px}
 .inc ul{margin:4px 0 0;padding-left:18px}
 .inc li{margin:2px 0}
@@ -80,6 +83,7 @@ details summary{cursor:pointer;color:var(--accent);margin:6px 0}
 .chart svg text{fill:var(--muted);font-size:11px}
 .tip{position:absolute;pointer-events:none;background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:6px 8px;font-size:12px;box-shadow:0 2px 8px rgba(0,0,0,.12);white-space:nowrap}
 .hidden{display:none!important}
+pre{max-width:100%;overflow-x:auto}
 code{font-family:var(--mono);font-size:12px;background:var(--bg);padding:1px 4px;border-radius:4px}
 @media print{header.top,nav.side,.noprint{display:none!important}.layout{display:block}body{background:#fff}}
 </style>
@@ -172,7 +176,13 @@ function normalise(c) {
 
 let cfg = normalise(load("fraudtool.config") || JSON.parse($("#exampleConfig").textContent));
 let openSection = "s-basics";
-const save = () => { store("fraudtool.config", cfg); };
+let exportRefresh = null; // set by section 14 so its JSON and checks follow every change
+let refreshTimer = 0;
+const save = () => {
+  store("fraudtool.config", cfg);
+  clearTimeout(refreshTimer);
+  refreshTimer = setTimeout(() => { if (exportRefresh) exportRefresh(); }, 150);
+};
 
 function columnsKnown() {
   const s = new Set(Object.keys(cfg.columns));
@@ -293,7 +303,6 @@ function render() {
   const body = h("div", {});
   body.append(h("div", { class: "row noprint", style: "margin-bottom:12px" },
     h("button", { class: "btn", onclick: () => pickFile((j) => { cfg = normalise(j); save(); render(); setStatus("Config loaded"); }) }, "Open config file"),
-    h("button", { class: "btn primary", onclick: () => exportConfig() }, "Save config file"),
     h("button", { class: "btn", onclick: () => { if (confirm("Replace the current config with the dummy-data example?")) { cfg = normalise(JSON.parse($("#exampleConfig").textContent)); save(); render(); } } }, "Load example"),
     h("button", { class: "btn", onclick: () => { if (confirm("Start from an empty config? The current one is lost unless you saved it.")) { cfg = emptyConfig(); save(); render(); } } }, "Start empty")));
   SECTIONS.forEach(([id, t, fn], i) => {
@@ -333,7 +342,7 @@ function drawColumns(s) {
     }
   };
   drawRows();
-  s.append(h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Fixed name (used in config)"), h("th", {}, "Real column in your table"), h("th", {}))), tb));
+  s.append(h("div", { class: "scroll" }, h("table", {}, h("thead", {}, h("tr", {}, h("th", { style: "white-space:normal" }, "Fixed name (used in config)"), h("th", { style: "white-space:normal" }, "Real column in your table"), h("th", {}))), tb)));
   const newIn = h("input", { placeholder: "NEW_COLUMN_NAME" });
   s.append(h("div", { class: "row", style: "margin-top:8px" }, newIn,
     h("button", { class: "btn", onclick: () => { const n = newIn.value.trim().toUpperCase().replace(/[^A-Z0-9_]/g, "_"); if (!n) return; if (cfg.columns[n] === undefined) cfg.columns[n] = ""; save(); render(); } }, "+ add column"),
@@ -578,28 +587,28 @@ function validate() {
 
 function exportConfig() {
   const { errs } = validate();
-  if (errs.length && !confirm(`The config has ${errs.length} problem(s). Save anyway?`)) return;
+  if (errs.length && !confirm(`The config has ${errs.length} problem(s). Download anyway?`)) return;
   download("fraud_config.json", JSON.stringify(cfg, null, 1));
-  setStatus("Config saved");
+  setStatus("fraud_config.json downloaded");
 }
 
 function drawExport(s) {
   const out = h("div", {});
-  const run = () => {
+  const pre = h("textarea", { rows: 16, readonly: true, "aria-label": "Current config as JSON" });
+  exportRefresh = () => {
     const { errs, warns } = validate();
     out.replaceChildren();
     if (!errs.length) out.append(h("div", { class: "msg ok" }, "No blocking problems."));
     errs.forEach((e) => out.append(h("div", { class: "msg err" }, e)));
     warns.forEach((e) => out.append(h("div", { class: "msg info" }, e)));
+    pre.value = JSON.stringify(cfg, null, 1);
   };
-  run();
-  s.append(h("p", { class: "help" }, "Save the config, then run it in Python with your Spark session:"),
+  exportRefresh();
+  s.append(h("p", { class: "help" }, "The JSON below is the current config and follows every change you make. Download it, then run it in Python with your Spark session:"),
     h("pre", {}, h("code", {}, `import fraud_engine as fe\nresults = fe.run("fraud_config.json", spark,\n                 out_path="fraud_results.json",\n                 history_path="incident_history.json")`)),
-    h("p", { class: "help" }, "Then open fraud_results.json in the Report tab."),
-    h("div", { class: "row" }, h("button", { class: "btn", onclick: run }, "Check again"), h("button", { class: "btn primary", onclick: exportConfig }, "Save config file")), out);
-  const pre = h("textarea", { rows: 12, readonly: true });
-  pre.value = JSON.stringify(cfg, null, 1);
-  s.append(h("details", {}, h("summary", {}, "Show the config as JSON"), pre));
+    h("p", { class: "help" }, "Then open fraud_results.json in the Report tab. If your browser saves it as fraud_config (1).json, rename it or give the engine that name, or it will read the old file."),
+    h("div", { class: "row" }, h("button", { class: "btn primary", onclick: exportConfig }, "Download JSON")), out,
+    h("div", { class: "sub", style: "margin-top:10px" }, "Current config (fraud_config.json):"), pre);
 }
 
 // ======================================================================
@@ -704,8 +713,8 @@ function renderReport() {
   } else uw.append(h("p", {}, "No step changes found."));
   const psi = (R.psi || []).filter((p) => p.level !== "stable");
   uw.append(h("p", { class: "sub", style: "margin-top:10px" }, psi.length ? "Score mix shifts this week:" : "Score mix is stable for every segment this week (PSI under the moderate line)."));
-  if (psi.length) uw.append(h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Segment"), h("th", {}, "Population"), h("th", { class: "num" }, "PSI"), h("th", {}, "Level"))),
-    h("tbody", {}, psi.map((p) => h("tr", {}, h("td", {}, p.segment.replace(/^[^=]+=/, "")), h("td", {}, p.population), h("td", { class: "num" }, p.psi.toFixed(2)), h("td", {}, pill(p.level === "major" ? "red" : "amber")))))));
+  if (psi.length) uw.append(h("div", { class: "scroll" }, h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Segment"), h("th", {}, "Population"), h("th", { class: "num" }, "PSI"), h("th", {}, "Level"))),
+    h("tbody", {}, psi.map((p) => h("tr", {}, h("td", {}, p.segment.replace(/^[^=]+=/, "")), h("td", {}, p.population), h("td", { class: "num" }, p.psi.toFixed(2)), h("td", {}, pill(p.level === "major" ? "red" : "amber"))))))));
   rep.append(uw);
 
   // actions
@@ -716,8 +725,8 @@ function renderReport() {
       const m = M[a.metric];
       as.append(h("h3", { style: "font-size:13px;margin:8px 0 4px" }, `${a.name} · judged by ${m?.label || a.metric}, ${a.window_weeks} weeks each side`));
       if (!a.summary?.length) { as.append(h("p", { class: "sub" }, "No actions in the data window.")); continue; }
-      as.append(h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Type"), h("th", { class: "num" }, "Actions"), h("th", { class: "num" }, "Before"), h("th", { class: "num" }, "After"), h("th", { class: "num" }, "Improved"))),
-        h("tbody", {}, a.summary.map((s) => h("tr", {}, h("td", {}, s.type), h("td", { class: "num" }, s.actions), h("td", { class: "num" }, fmt(s.avg_before, m?.format)), h("td", { class: "num" }, s.avg_after === null ? "no volume after" : fmt(s.avg_after, m?.format)), h("td", { class: "num" }, s.improved_share === null ? "—" : fmt(s.improved_share, "pct")))))));
+      as.append(h("div", { class: "scroll" }, h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Type"), h("th", { class: "num" }, "Actions"), h("th", { class: "num" }, "Before"), h("th", { class: "num" }, "After"), h("th", { class: "num" }, "Improved"))),
+        h("tbody", {}, a.summary.map((s) => h("tr", {}, h("td", {}, s.type), h("td", { class: "num" }, s.actions), h("td", { class: "num" }, fmt(s.avg_before, m?.format)), h("td", { class: "num" }, s.avg_after === null ? "no volume after" : fmt(s.avg_after, m?.format)), h("td", { class: "num" }, s.improved_share === null ? "—" : fmt(s.improved_share, "pct"))))))));
       const disp = (a.displacement || []).filter((d) => d.change_pct !== null && d.change_pct > 0.1);
       if (disp.length) as.append(h("p", { class: "sub up-bad" }, "Possible displacement: " + disp.map((d) => `neighbours of ${d.blocked_entity} +${(d.change_pct * 100).toFixed(0)}% volume`).join("; ")));
       else if (a.displacement?.length) as.append(h("p", { class: "sub" }, "No sign of volume moving to neighbours after blocks."));

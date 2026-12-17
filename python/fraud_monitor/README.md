@@ -19,7 +19,8 @@ results = fe.run("fraud_config.json", spark,
                  sample_path="investigation_sample_RESTRICTED.csv")  # optional: ids for investigators
 ```
 
-- Pass a DataFrame you already have: `fe.run(cfg, spark, df=my_df, ...)`. `cfg` can be a path or a dict.
+- Pass a Spark DataFrame you already have: `fe.run(cfg, spark, df=my_df, ...)`. `cfg` can be a path or a dict.
+- **From pandas:** convert with blanks as real empty values, `sdf = spark.createDataFrame(pdf.astype(object).where(pdf.notna(), None))`, then pass `df=sdf`. A plain `spark.createDataFrame(pdf)` turns blank text into "nan" (the run stops) and blank numbers into NaN (counted as not empty, so FPD30 rates go wrong silently).
 - **Look back at a past week:** `fe.run("fraud_config.json", spark, out_path="review.json", report_week="2026-10-14")`. Any date in that week. It is judged against the baseline weeks just before it, and the incident history is not changed.
 - Shell: `python fraud_engine.py fraud_config.json fraud_results.json [incident_history.json] [--week 2026-10-14]`.
 

@@ -27,6 +27,14 @@ The requirements doc (purpose, each step's inputs, what it does and produces, co
 
 ## Change log
 
+### 2026-12-17: one live "Download JSON"
+
+- **Asked:** "I change the source in basic part. But the config doesn't change." Then: "give one download json option".
+- **Found:** the change was saved and downloaded correctly, but the JSON preview in section 14 was drawn once and never refreshed, so it kept showing the old source. Problem messages only refreshed on "Check again".
+- **Questions and answers:** one "Download JSON" button in section 14 that downloads exactly what the JSON box shows, top-bar save button removed, box and messages update on every change → "ok".
+- **Built:** section 14 now shows the current config and its problems live, with a single Download JSON button and a note about browsers renaming repeat downloads to `fraud_config (1).json`. Also fixed sideways scrolling at 360px (columns table, code block, PSI and actions tables, long cause labels), which the repo rules require.
+- **Also checked (no change):** a pandas DataFrame works as `df` once converted with `spark.createDataFrame(pdf.astype(object).where(pdf.notna(), None))`. A plain `spark.createDataFrame(pdf)` fails (blank text becomes "nan") or, for numbers, turns blanks into NaN that counts as "not empty".
+
 ### 2026-12-17: first version
 
 - **Asked:** a standalone HTML that handles the configuration plus Python functions that do the work, flexible metrics and segments, dummy data for illustration; later, a way to look at a past week (a spike two months ago); then "push to git".
