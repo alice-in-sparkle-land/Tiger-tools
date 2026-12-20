@@ -22,6 +22,8 @@
   "FPD0": "fpd0",
   "FPD30": "fpd30",
   "FPD60": "fpd60",
+  "FPD0_OBS": "fpd0_obs",
+  "FPD30_OBS": "fpd30_obs",
   "TRIGGERS": "trg_list",
   "INV_SENT": "inv_sent",
   "INV_SUSPICIOUS": "inv_suspicious",
@@ -188,11 +190,24 @@
    "alert": "none"
   },
   {
+   "id": "fpd0_obs",
+   "label": "FPD0 observed",
+   "agg": "count",
+   "where": [
+    {
+     "column": "FPD0_OBS",
+     "op": "is_true"
+    }
+   ],
+   "format": "int",
+   "alert": "none"
+  },
+  {
    "id": "fpd0_rate",
    "label": "FPD0 rate",
    "agg": "ratio",
    "numerator": "fpd0_n",
-   "denominator": "approved",
+   "denominator": "fpd0_obs",
    "format": "pct",
    "alert": "up",
    "min_abs": 0.005
@@ -213,8 +228,8 @@
    "agg": "count",
    "where": [
     {
-     "column": "FPD30",
-     "op": "not_null"
+     "column": "FPD30_OBS",
+     "op": "is_true"
     }
    ],
    "format": "int",

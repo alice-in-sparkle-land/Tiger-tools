@@ -26,6 +26,17 @@ results = fe.run("fraud_config.json", spark,
 
 Open the results JSON in the page's Report tab.
 
+## Columns you don't have
+
+Declare only the columns your table has. Before Spark reads anything, the engine checks every place the config names a column or a metric:
+
+- **Must fix (the run stops, all listed at once):** the date column, filters, triggers, derived columns, segments and metrics, because their numbers would be wrong without the column.
+- **Skipped with a note (the run goes on):** drill-downs, clusters, shop and staff history, the investigator sample, levers, the score mix check, an action type such as employee sanctions, its type split or neighbour check, and report choices. Each note prints as `[fraud_monitor ...] skipped: ...` and is listed in the report's appendix.
+- A fixed name with an empty real column is ignored if nothing uses it.
+- If a column you use is missing from the data, the message suggests the right name when only upper/lower case differs.
+
+The page's section 14 shows the same two lists, and removing a column row tells you what it would break or skip.
+
 ## What each step does
 
 1. **Prepare:** rename columns, apply filters, build weeks, turn triggers into 0/1 columns plus `ANY_TRIGGER` and the metric `trg_any_n`, build derived columns, build lever helper columns.
@@ -69,9 +80,12 @@ Most of the remaining time is Spark work (the metric aggregations and the invest
 
 ```
 python python/fraud_monitor/tests/test_dummy_run.py
+python python/fraud_monitor/tests/test_missing_columns.py
 ```
 
-Runs the engine after `from pyspark.sql.functions import *` on the dummy data and checks that the ring is labelled a fraud attack, the cash loan move an underwriting change, the revolving limit step is logged with its week, and a look-back run works.
+`tests/test_missing_columns.py` runs a table with only 23 columns (no district, outstanding, device, FPD60 or employee sanctions) and checks the must-fix list, the skipped parts, and that the planted cases are still found; plus broken configs.
+
+`test_dummy_run.py` runs the engine after `from pyspark.sql.functions import *` on the dummy data and checks that the ring is labelled a fraud attack, the cash loan move an underwriting change, the revolving limit step is logged with its week, and a look-back run works.
 
 ## Status
 

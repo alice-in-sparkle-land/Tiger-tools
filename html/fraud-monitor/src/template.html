@@ -338,7 +338,11 @@ function drawColumns(s) {
       });
       const r = h("input", { value: real, placeholder: "real column name", style: "width:100%" });
       r.addEventListener("input", () => { cfg.columns[alias] = r.value.trim(); save(); });
-      tb.append(h("tr", {}, h("td", {}, a), h("td", {}, r), h("td", {}, h("button", { class: "btn small link danger", onclick: () => { delete cfg.columns[alias]; save(); render(); } }, "remove"))));
+      tb.append(h("tr", {}, h("td", {}, a), h("td", {}, r), h("td", {}, h("button", { class: "btn small link danger", onclick: () => {
+        const before = checkConfig(cfg); const trial = clone(cfg); delete trial.columns[alias]; const after = checkConfig(trial);
+        const newErr = after.errs.filter((x) => !before.errs.includes(x)), newNote = after.notes.filter((x) => !before.notes.includes(x));
+        if ((newErr.length || newNote.length) && !confirm(`${alias} is still used.\n\n` + (newErr.length ? "Must fix before running:\n- " + newErr.join("\n- ") + "\n\n" : "") + (newNote.length ? "Will be skipped:\n- " + newNote.join("\n- ") + "\n\n" : "") + "Remove it anyway?")) return;
+        delete cfg.columns[alias]; save(); render(); } }, "remove"))));
     }
   };
   drawRows();
@@ -562,35 +566,102 @@ function drawIncidents(s) {
   s.append(h("div", { style: "margin-top:10px" }, h("div", { class: "sub" }, "Trends kept for these segment levels:"), chips(rp.trend_dimensions, cfg.dimensions.map((d) => d.name))));
 }
 
-function validate() {
-  const errs = [], warns = [];
-  const known = new Set(columnsKnown());
-  const isKnown = (c) => known.has(c) || /^TRG__|^LEVER_EDGE__/.test(c);
-  for (const [a, r] of Object.entries(cfg.columns)) if (!r) warns.push(`Column ${a} has no real name. Fill it in or remove the row.`);
-  if (!cfg.source.table) errs.push("Basics: the table or path is empty.");
-  if (!cfg.time.date_column) errs.push("Time: choose the date column.");
-  const ids = cfg.metrics.map((m) => m.id);
-  const dup = ids.filter((x, i) => ids.indexOf(x) !== i);
-  if (dup.length) errs.push("Metrics: duplicate ids " + [...new Set(dup)].join(", "));
-  const all = new Set(metricIds());
-  for (const m of cfg.metrics) {
-    if (["count_distinct", "sum", "mean", "median", "min", "max"].includes(m.agg) && !m.column) errs.push(`Metric ${m.id}: choose a column.`);
-    if (m.column && !isKnown(m.column)) errs.push(`Metric ${m.id}: column ${m.column} is not defined.`);
-    if (m.agg === "ratio" && (!all.has(m.numerator) || !all.has(m.denominator))) errs.push(`Metric ${m.id}: choose numerator and denominator metrics.`);
-    if (m.agg === "diff" && (!all.has(m.left) || !all.has(m.right))) errs.push(`Metric ${m.id}: choose both metrics.`);
-    for (const c of m.where || []) if (!isKnown(c.column)) errs.push(`Metric ${m.id}: condition column "${c.column || "(empty)"}" is not defined.`);
+// Same rules as check_config in fraud_engine.py: core problems stop the run, optional parts are skipped.
+function checkConfig(c) {
+  const errs = [], notes = [];
+  const declared = new Set(Object.entries(c.columns).filter(([, r]) => r).map(([a]) => a));
+  const known = new Set([...declared, ...c.derived.map((d) => d.name), "ANY_TRIGGER", "WEEK"]);
+  if (c.triggers.format === "flags") for (const n of Object.keys(c.triggers.flags || {})) known.add("TRG__" + n.replace(/[^A-Za-z0-9]/g, "_"));
+  const ok = (x) => !!x && (known.has(x) || /^TRG__|^LEVER_EDGE__/.test(x));
+  const badConds = (conds) => (conds || []).filter((x) => !ok(x.column)).map((x) => x.column || "(empty)");
+  if (!c.source.table) errs.push("Basics: the table or path is empty (fine if you pass df= when you run).");
+  if (!ok(c.time.date_column)) errs.push(`Time: date column ${c.time.date_column || "(empty)"} is not declared.`);
+  for (const x of badConds(c.filters)) errs.push(`Filter: column ${x} is not declared.`);
+  if (c.triggers.format === "concat" && !ok(c.triggers.column)) errs.push(`Triggers: list column ${c.triggers.column || "(empty)"} is not declared.`);
+  const dnames = c.derived.map((d) => d.name);
+  const dupD = [...new Set(dnames.filter((n, i) => dnames.indexOf(n) !== i))];
+  if (dupD.length) errs.push("Derived columns: duplicate names " + dupD.join(", "));
+  for (const d of c.derived) {
+    const srcs = { condition: [], shared: [d.column], shared_count: [d.column], bucket: [d.column], days_between: [d.start, d.end] }[d.type || "condition"] || [];
+    for (const x of srcs) if (!ok(x)) errs.push(`Derived ${d.name}: column ${x || "(empty)"} is not declared.`);
+    for (const x of badConds(d.where)) errs.push(`Derived ${d.name}: condition column ${x} is not declared.`);
+    if (d.type === "bucket" && !(d.edges || []).length) errs.push(`Derived ${d.name}: no cut points.`);
   }
-  for (const d of cfg.dimensions) for (const c of d.columns || []) if (!isKnown(c)) errs.push(`Segment ${d.name}: column ${c} is not defined.`);
-  for (const d of cfg.derived) for (const c of d.where || []) if (!isKnown(c.column)) errs.push(`Derived ${d.name}: condition column "${c.column || "(empty)"}" is not defined.`);
-  for (const c of cfg.filters) if (!isKnown(c.column)) errs.push(`Filter: column "${c.column || "(empty)"}" is not defined.`);
+  for (const d of c.dimensions) for (const x of d.columns || []) if (!ok(x)) errs.push(`Segment ${d.name}: column ${x} is not declared.`);
+  if (!c.dimensions.length) errs.push("Segments: at least one segment level is needed.");
+  const s = c.strategy;
+  const levers = (s.levers || []).filter((lv) => {
+    const miss = (ok(lv.column) ? [] : [lv.column || "(empty)"]).concat(badConds(lv.where));
+    if (miss.length) notes.push(`Lever ${lv.name} skipped: ${miss.join(", ")} not declared.`);
+    return !miss.length;
+  });
+  const ids = c.metrics.map((m) => m.id);
+  const dup = [...new Set(ids.filter((x, i) => ids.indexOf(x) !== i))];
+  if (dup.length) errs.push("Metrics: duplicate ids " + dup.join(", "));
+  const idset = new Set([...ids, "trg_any_n"]);
+  for (const lv of levers) for (const k of ["mean", "edge_n", "base_n", "edge_share"]) idset.add(`lever_${lv.name}_${k}`);
+  const isM = (x) => idset.has(x) || /^trg_.*_n$/.test(x || "");
+  for (const m of c.metrics) {
+    if (["count_distinct", "sum", "mean", "median", "min", "max"].includes(m.agg)) { if (!m.column) errs.push(`Metric ${m.id}: choose a column.`); else if (!ok(m.column)) errs.push(`Metric ${m.id}: column ${m.column} is not declared.`); }
+    if (m.agg === "ratio") for (const k of ["numerator", "denominator"]) if (!isM(m[k])) errs.push(`Metric ${m.id}: ${k} ${m[k] || "(empty)"} is not a metric.`);
+    if (m.agg === "diff") for (const k of ["left", "right"]) if (!isM(m[k])) errs.push(`Metric ${m.id}: ${k} ${m[k] || "(empty)"} is not a metric.`);
+    if (!["ratio", "diff"].includes(m.agg)) for (const x of badConds(m.where)) errs.push(`Metric ${m.id}: condition column ${x} is not declared.`);
+  }
+  const a = c.alerts;
+  if (a.volume_metric && !isM(a.volume_metric)) notes.push(`Alert rules: volume metric ${a.volume_metric} is not a metric, so the minimum volume rule is off.`);
+  if (s.score_column && !ok(s.score_column)) notes.push(`Underwriting changes: score column ${s.score_column} not declared, so the score mix check (PSI) is skipped.`);
+  if (badConds(s.approved_where).length) notes.push(`Underwriting changes: approved population uses ${badConds(s.approved_where).join(", ")}, not declared, so PSI covers applicants only.`);
+  const dimNames = c.dimensions.map((d) => d.name);
+  if (s.dimension && !dimNames.includes(s.dimension)) notes.push(`Underwriting changes: segment level ${s.dimension} does not exist, so ${dimNames[0] || ""} is used.`);
+  const dropM = (arr) => (arr || []).filter((x) => !isM(x));
+  if (dropM(s.step_metrics).length) notes.push(`Underwriting changes: step metrics ${dropM(s.step_metrics).join(", ")} are not metrics and are skipped.`);
+  const iv = c.investigation;
+  for (const [k, label] of [["drill_columns", "drill-down"], ["cluster_columns", "cluster"], ["merge_on", "merge"]]) {
+    const drop = (iv[k] || []).filter((x) => !ok(x));
+    if (drop.length) notes.push(`Investigation: ${label} on ${drop.join(", ")} skipped (not declared).`);
+  }
+  for (const [k, cols] of Object.entries(iv.history_columns || {})) {
+    if (!ok(k)) { notes.push(`Investigation: history for ${k} skipped (${k} not declared).`); continue; }
+    const drop = (cols || []).filter((x) => !ok(x));
+    if (drop.length) notes.push(`Investigation: history for ${k} leaves out ${drop.join(", ")} (not declared).`);
+  }
+  if (iv.fraud_flag_column && !ok(iv.fraud_flag_column)) notes.push(`Investigation: fraud signal column ${iv.fraud_flag_column} not declared, so clusters show no fraud rate.`);
+  if (dropM(iv.fraud_signal_metrics).length) notes.push(`Investigation: fraud signal metrics ${dropM(iv.fraud_signal_metrics).join(", ")} are not metrics and are skipped.`);
+  if (Number(iv.sample_size || 0)) {
+    const miss = (ok(iv.sample_id_column) ? [] : [iv.sample_id_column || "(empty)"]).concat(badConds(iv.sample_where));
+    if (miss.length) notes.push(`Investigation: sample for investigators skipped (${miss.join(", ")} not declared).`);
+    else if (iv.sample_rank_column && !ok(iv.sample_rank_column)) notes.push(`Investigation: sample not ranked (${iv.sample_rank_column} not declared).`);
+  }
+  for (const act of c.actions || []) {
+    const name = act.name || act.entity_column;
+    const miss = [act.entity_column, act.date_column].filter((x) => !ok(x)).map((x) => x || "(empty)");
+    if (miss.length) { notes.push(`Actions: ${name} skipped (${miss.join(", ")} not declared).`); continue; }
+    if (!isM(act.metric)) { notes.push(`Actions: ${name} skipped (metric ${act.metric || "(empty)"} is not a metric).`); continue; }
+    if (act.type_column && !ok(act.type_column)) notes.push(`Actions: ${name} without split by type (${act.type_column} not declared).`);
+    if (act.neighbor_column && !ok(act.neighbor_column)) notes.push(`Actions: ${name} without neighbour check (${act.neighbor_column} not declared).`);
+  }
+  const ic = c.incidents;
+  if (ic.exposure_metric && !isM(ic.exposure_metric)) notes.push(`Incidents: exposure metric ${ic.exposure_metric} is not a metric, so exposure counts as 0 in the ranking.`);
+  if (ic.likelihood_metric && !isM(ic.likelihood_metric)) notes.push(`Incidents: likelihood metric ${ic.likelihood_metric} is not a metric, so likelihood counts as 1 in the ranking.`);
+  const rp = c.report;
+  for (const k of ["headline_metrics", "capacity_metrics"]) if (dropM(rp[k]).length) notes.push(`Report: ${k.replace("_", " ")} ${dropM(rp[k]).join(", ")} are not metrics and are left out.`);
+  const dropD = (rp.trend_dimensions || []).filter((x) => !dimNames.includes(x));
+  if (dropD.length) notes.push(`Report: trend segment levels ${dropD.join(", ")} do not exist and are left out.`);
+  return { errs, notes };
+}
+
+function validate() {
+  const { errs, notes } = checkConfig(cfg);
+  const warns = [];
   if (!cfg.metrics.some((m) => m.alert && m.alert !== "none")) warns.push("No metric has an alert, so nothing will turn red.");
-  if (cfg.triggers.format === "concat" && !cfg.triggers.column) errs.push("Triggers: choose the column with the list.");
-  return { errs, warns };
+  const unused = Object.entries(cfg.columns).filter(([, r]) => !r).map(([a]) => a);
+  if (unused.length) warns.push(`No real column for ${unused.join(", ")}. Fine if nothing uses them; anything that does is listed above.`);
+  return { errs, notes, warns };
 }
 
 function exportConfig() {
   const { errs } = validate();
-  if (errs.length && !confirm(`The config has ${errs.length} problem(s). Download anyway?`)) return;
+  if (errs.length && !confirm(`${errs.length} problem(s) will stop the run (see section 14). Download anyway?`)) return;
   download("fraud_config.json", JSON.stringify(cfg, null, 1));
   setStatus("fraud_config.json downloaded");
 }
@@ -599,10 +670,13 @@ function drawExport(s) {
   const out = h("div", {});
   const pre = h("textarea", { rows: 16, readonly: true, "aria-label": "Current config as JSON" });
   exportRefresh = () => {
-    const { errs, warns } = validate();
+    const { errs, notes, warns } = validate();
     out.replaceChildren();
-    if (!errs.length) out.append(h("div", { class: "msg ok" }, "No blocking problems."));
+    if (!errs.length) out.append(h("div", { class: "msg ok" }, "Nothing blocks the run."));
+    else out.append(h("div", { class: "sub" }, `Must fix (${errs.length}), the run stops on these:`));
     errs.forEach((e) => out.append(h("div", { class: "msg err" }, e)));
+    if (notes.length) out.append(h("div", { class: "sub", style: "margin-top:6px" }, `Will be skipped (${notes.length}), the run goes on without them:`));
+    notes.forEach((e) => out.append(h("div", { class: "msg info" }, e)));
     warns.forEach((e) => out.append(h("div", { class: "msg info" }, e)));
     pre.value = JSON.stringify(cfg, null, 1);
   };
@@ -755,6 +829,8 @@ function renderReport() {
     h("tbody", {}, R.metrics.filter((m) => !m.hidden).map((m) => h("tr", {}, h("td", {}, h("code", {}, m.id)), h("td", {}, m.label), h("td", {}, describeMetric(m)), h("td", {}, m.alert || "none"))))))));
   const t = R.thresholds || {};
   app.append(h("details", {}, h("summary", {}, "Thresholds"), h("p", {}, `Red at ${fmt(t.red_pct, "pct")} change and z ≥ ${t.z_red ?? 3}; amber at ${fmt(t.amber_pct, "pct")} and z ≥ ${t.z_amber ?? 2}; at least ${t.min_events ?? 5} cases behind a rate; segments under ${t.min_volume} ${M[t.volume_metric]?.label?.toLowerCase() || "volume"} skipped. Each segment is compared with its own last ${R.baseline_weeks} weeks.`)));
+  const skipped = R.config_summary?.skipped || [];
+  if (skipped.length) app.append(h("details", {}, h("summary", {}, `Skipped this run (${skipped.length})`), h("ul", {}, skipped.map((x) => h("li", { class: "sub" }, x)))));
   rep.append(app);
   v.append(rep);
 }

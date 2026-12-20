@@ -27,13 +27,21 @@ The requirements doc (purpose, each step's inputs, what it does and produces, co
 
 ## Change log
 
+### 2026-12-20: columns you don't have no longer break the run
+
+- **Asked:** "I do not declare the district, the employee sanction information, because I didn't join that information to my dataset ... the loop has mandatory of those information ... fix that and also take a look of the rest to make sure that the whole file is coherent." Then: test with exactly these columns: app id, app date, product, channel, region, shop id, employee id, score, decision, loan amount, down payment %, credit limit, FPD0, FPD30, triggers, investigation sent / suspicious / confirmed, phone, shop block date, shop block type, FPD0 observation, FPD30 observation.
+- **Found:** removing a column row left references to it in investigation, actions and other sections; neither page nor engine checked them, so the run died in Spark (`DISTRICT` cannot be resolved). The engine checked only metrics and segments; the page called empty mappings a note while the engine refused to run on them.
+- **Agreed plan:** optional parts skip with a note, core parts stop up front with one list, unused empty mappings ignored, page checks every section the same way, tests.
+- **Built:** `check_config` in the engine (used by `run`, `validate_config` kept as a wrapper); only columns in use must exist in the data, with a case hint; skipped notes in `results.config_summary.skipped` and the report appendix; the page's `checkConfig` mirrors the engine, section 14 shows "Must fix" and "Will be skipped", removing a column row warns what it affects. Dummy data and example config gained `fpd0_obs` / `fpd30_obs` (FPD0 rate now divides by FPD0 observed). New `tests/test_missing_columns.py`.
+- **Result for that column list with the example config:** 3 must-fix (`exposure` and `exposure_at_risk` use OUTSTANDING, `SHARED_DEVICE` uses DEVICE_ID) and 6 skipped (DISTRICT drill-down and neighbour check, DEVICE_ID cluster, employee sanction history and action, sample ranking). After pointing exposure at LOAN_AMOUNT and dropping the device flag, the run finds the S017 ring (fraud) and the cash loan change (underwriting).
+
 ### 2026-12-17: ready for millions of rows
 
 - **Asked:** "I need optimization to adapt with million rows?" Then "Ok" to the plan: fix the slow and risky parts, benchmark before and after on a few million rows, check results stay the same, push.
 - **Measured before:** 2.1M generated rows, 1,500 shops, 4,500 employees: 431 s, of which 300 s in the pandas status loop; results file 67 MB.
 - **Built:** vectorised `evaluate`, `_z_scores`, `segment_status` and segment labels; shared flags via groupBy + join with `ignore_values` (also in the page's derived column editor); neighbour check on per-day counts; investigation computes only the metrics it needs (`_metric_closure`); only used columns are read (`used_aliases`); Arrow for Spark → pandas when pyarrow exists, settings restored; slimmer results (`report.keep_all_segments` to keep all); a timed print per step (repo rule).
 - **Checked:** on the dummy data, evaluation (5,069 rows) and segment status are identical; incidents, causes, drill-downs, change log and actions identical apart from last-digit rounding; PSI differs by at most 0.0005 because its score bands use approximate quantiles, which depend on data order, and no PSI level changed. Test passes. Measured after: 91 s, results 3.4 MB.
-- **Not changed (offered earlier, not yet agreed):** empty column mappings still stop the run, and names are still matched with exact case.
+- Empty mappings and case hints: done on 2026-12-20.
 
 ### 2026-12-17: one live "Download JSON"
 
