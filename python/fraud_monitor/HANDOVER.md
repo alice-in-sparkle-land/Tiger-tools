@@ -27,6 +27,13 @@ The requirements doc (purpose, each step's inputs, what it does and produces, co
 
 ## Change log
 
+### 2026-12-20 (later): the config follows the declared columns
+
+- **Asked:** "So you mean I have to enter device ID?" / "if I didn't declare shared device, do I have to manually delete them on the configure page?" / "I was expecting that the config file have to be coherent with what I declare, and manually delete it doesn't make sense." / "I would like to have a sign to know which column is mandatory. For example, a star." / "for the filters, I hope that it will use only columns declared." / "I have to declare all of the thing from 1 to 12 ... why they will have chance to mismatch" → "Yes, please."
+- **Explained:** the mismatch came from the page opening pre-filled with the dummy-data example, whose metrics and rules use columns the owner doesn't have. Filters stay mandatory because dropping one silently would change the population behind every number (e.g. REGION = North reported as the whole country).
+- **Built:** `check_config` (engine) and `resolveConfig` (page) switch off everything built on an undeclared column, following chains (derived → metrics → metrics on metrics → segment levels, levers, triggers, investigation, actions, incidents, report). The run stops only for the date column, filters on undeclared columns, broken definitions, or nothing left. Page: starts empty; pickers list only declared columns; ★ on the date column and filter columns; "without it: N off" / "declaring it switches on N" per column; greyed items with "Off: needs X"; Download JSON writes the cleaned config (the engine finds nothing more to switch off in it); "Load example" can keep your declared columns.
+- **Checked:** the owner's 23 columns with the full example config run with no manual deletes (14 parts switched off or skipped), S017 ring and cash loan change still found; the page's download equals the engine's cleanup; both tests pass; no sideways scroll at 360px.
+
 ### 2026-12-20: columns you don't have no longer break the run
 
 - **Asked:** "I do not declare the district, the employee sanction information, because I didn't join that information to my dataset ... the loop has mandatory of those information ... fix that and also take a look of the rest to make sure that the whole file is coherent." Then: test with exactly these columns: app id, app date, product, channel, region, shop id, employee id, score, decision, loan amount, down payment %, credit limit, FPD0, FPD30, triggers, investigation sent / suspicious / confirmed, phone, shop block date, shop block type, FPD0 observation, FPD30 observation.

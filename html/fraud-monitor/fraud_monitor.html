@@ -45,6 +45,8 @@ textarea{width:100%;font-family:var(--mono);font-size:12px}
 .item{border:1px solid var(--line);border-radius:6px;padding:10px 12px;margin:8px 0;background:var(--bg)}
 .item .head{display:flex;gap:8px;align-items:center;margin-bottom:8px;flex-wrap:wrap}
 .item .head b{font-size:13px}
+.item.off{opacity:.6;border-style:dashed}
+.star{color:var(--red);font-weight:700;margin-left:4px}
 table{border-collapse:collapse;width:100%;font-size:12.5px;font-variant-numeric:tabular-nums}
 th{text-align:left;font-weight:600;color:var(--muted);border-bottom:1px solid var(--line);padding:6px 8px;white-space:nowrap}
 td{border-bottom:1px solid var(--line);padding:6px 8px;vertical-align:top}
@@ -174,7 +176,7 @@ function normalise(c) {
   return out;
 }
 
-let cfg = normalise(load("fraudtool.config") || JSON.parse($("#exampleConfig").textContent));
+let cfg = normalise(load("fraudtool.config") || emptyConfig());
 let openSection = "s-basics";
 let exportRefresh = null; // set by section 14 so its JSON and checks follow every change
 let refreshTimer = 0;
@@ -185,9 +187,10 @@ const save = () => {
 };
 
 function columnsKnown() {
-  const s = new Set(Object.keys(cfg.columns));
+  // only columns with a real name, so nothing can be built on a column you don't have
+  const s = new Set(Object.entries(cfg.columns).filter(([, r]) => r).map(([a]) => a));
   for (const d of cfg.derived) if (d.name) s.add(d.name);
-  s.add("ANY_TRIGGER");
+  if (cfg.triggers.format !== "none") s.add("ANY_TRIGGER");
   if (cfg.triggers.format === "flags") for (const n of Object.keys(cfg.triggers.flags || {})) s.add("TRG__" + n.replace(/[^A-Za-z0-9]/g, "_"));
   return [...s];
 }
@@ -233,7 +236,7 @@ function chips(arr, options, onchange) {
     });
     box.append(c);
   }
-  for (const v of arr.filter((x) => !options.includes(x))) box.append(h("span", { class: "chip on", title: "not defined any more" }, v + " ⚠"));
+  for (const v of arr.filter((x) => !options.includes(x))) box.append(h("span", { class: "chip on", title: "Not declared: skipped when you run" }, v + " · off"));
   return box;
 }
 function conditions(list, title = "Conditions") {
@@ -303,7 +306,16 @@ function render() {
   const body = h("div", {});
   body.append(h("div", { class: "row noprint", style: "margin-bottom:12px" },
     h("button", { class: "btn", onclick: () => pickFile((j) => { cfg = normalise(j); save(); render(); setStatus("Config loaded"); }) }, "Open config file"),
-    h("button", { class: "btn", onclick: () => { if (confirm("Replace the current config with the dummy-data example?")) { cfg = normalise(JSON.parse($("#exampleConfig").textContent)); save(); render(); } } }, "Load example"),
+    h("button", { class: "btn", onclick: () => {
+      const ex = normalise(JSON.parse($("#exampleConfig").textContent));
+      const mine = Object.fromEntries(Object.entries(cfg.columns).filter(([, r]) => r));
+      if (Object.keys(mine).length) {
+        if (!confirm("Load the example's metrics, segments and rules with YOUR declared columns?\n\nAnything in the example that needs a column you haven't declared switches off by itself.\n\n(Cancel to keep your config as it is.)")) return;
+        ex.columns = Object.assign(Object.fromEntries(Object.keys(ex.columns).map((k) => [k, ""])), mine);
+        ex.source = cfg.source; ex.title = cfg.title;
+      } else if (!confirm("Load the dummy-data example, with its own columns?")) return;
+      cfg = ex; save(); render(); setStatus("Example loaded");
+    } }, "Load example"),
     h("button", { class: "btn", onclick: () => { if (confirm("Start from an empty config? The current one is lost unless you saved it.")) { cfg = emptyConfig(); save(); render(); } } }, "Start empty")));
   SECTIONS.forEach(([id, t, fn], i) => {
     const sec = h("section", { class: "card", id }, h("h2", {}, `${i + 1}. ${t}`));
@@ -323,11 +335,18 @@ function drawBasics(s) {
 }
 
 function drawColumns(s) {
-  s.append(h("p", { class: "help" }, "Give each column a fixed name (left) and type the real column name next to it (right). Everything else in this config uses only the fixed names. Leave out what you don't have: remove the row."));
+  s.append(h("p", { class: "help" }, "Give each column a fixed name (left) and type the real column name next to it (right). Only columns with a real name are declared, and every other section lets you pick only those. Leave the real name empty for a column you don't have: anything built on it switches off by itself. ★ marks a column you must declare: the date column, and any column a filter uses."));
   const tb = h("tbody");
+  const base = resolveConfig(cfg);
+  const filterCols = new Set(cfg.filters.map((f) => f.column));
   const drawRows = () => {
     tb.replaceChildren();
     for (const [alias, real] of Object.entries(cfg.columns)) {
+      const star = alias === cfg.time.date_column ? "date column" : filterCols.has(alias) ? "used by a filter" : "";
+      const trial = clone(cfg); trial.columns[alias] = real ? "" : "x";
+      const tr = resolveConfig(trial), msgs = (r) => new Set([...r.notes, ...r.errs]), bm = msgs(base), tm = msgs(tr);
+      const diff = real ? [...tm].filter((x) => !bm.has(x)).length : -[...bm].filter((x) => !tm.has(x)).length;
+      const effect = star ? (real ? "" : "must be declared") : real ? (diff > 0 ? `without it: ${diff} off` : "not used yet") : (diff < 0 ? `declaring it switches on ${-diff}` : "not used");
       const a = h("input", { value: alias, style: "width:100%" });
       a.addEventListener("change", () => {
         const nv = a.value.trim().toUpperCase().replace(/[^A-Z0-9_]/g, "_");
@@ -338,15 +357,16 @@ function drawColumns(s) {
       });
       const r = h("input", { value: real, placeholder: "real column name", style: "width:100%" });
       r.addEventListener("input", () => { cfg.columns[alias] = r.value.trim(); save(); });
-      tb.append(h("tr", {}, h("td", {}, a), h("td", {}, r), h("td", {}, h("button", { class: "btn small link danger", onclick: () => {
+      r.addEventListener("change", () => render()); // other sections pick only declared columns
+      tb.append(h("tr", {}, h("td", {}, a, star ? h("span", { class: "star", title: "Must be declared: " + star }, "★") : null), h("td", {}, r, h("div", { class: "sub" + (star && !real ? " up-bad" : "") }, effect)), h("td", {}, h("button", { class: "btn small link danger", onclick: () => {
         const before = checkConfig(cfg); const trial = clone(cfg); delete trial.columns[alias]; const after = checkConfig(trial);
         const newErr = after.errs.filter((x) => !before.errs.includes(x)), newNote = after.notes.filter((x) => !before.notes.includes(x));
-        if ((newErr.length || newNote.length) && !confirm(`${alias} is still used.\n\n` + (newErr.length ? "Must fix before running:\n- " + newErr.join("\n- ") + "\n\n" : "") + (newNote.length ? "Will be skipped:\n- " + newNote.join("\n- ") + "\n\n" : "") + "Remove it anyway?")) return;
+        if ((newErr.length || newNote.length) && !confirm(`${alias} is still used.\n\n` + (newErr.length ? "Must fix before running:\n- " + newErr.join("\n- ") + "\n\n" : "") + (newNote.length ? "Will be switched off or skipped:\n- " + newNote.join("\n- ") + "\n\n" : "") + "Remove it anyway?")) return;
         delete cfg.columns[alias]; save(); render(); } }, "remove"))));
     }
   };
   drawRows();
-  s.append(h("div", { class: "scroll" }, h("table", {}, h("thead", {}, h("tr", {}, h("th", { style: "white-space:normal" }, "Fixed name (used in config)"), h("th", { style: "white-space:normal" }, "Real column in your table"), h("th", {}))), tb)));
+  s.append(h("div", { class: "scroll" }, h("table", {}, h("thead", {}, h("tr", {}, h("th", { style: "white-space:normal" }, "Fixed name (★ must be declared)"), h("th", { style: "white-space:normal" }, "Real column in your table"), h("th", {}))), tb)));
   const newIn = h("input", { placeholder: "NEW_COLUMN_NAME" });
   s.append(h("div", { class: "row", style: "margin-top:8px" }, newIn,
     h("button", { class: "btn", onclick: () => { const n = newIn.value.trim().toUpperCase().replace(/[^A-Z0-9_]/g, "_"); if (!n) return; if (cfg.columns[n] === undefined) cfg.columns[n] = ""; save(); render(); } }, "+ add column"),
@@ -420,7 +440,8 @@ function drawDerived(s) {
     };
     const name = inp(d, "name", { style: "font-weight:600;width:200px" });
     name.addEventListener("change", () => { d.name = d.name.trim().toUpperCase().replace(/[^A-Z0-9_]/g, "_"); save(); render(); });
-    box.append(h("div", { class: "head" }, name, sel(d, "type", types, { blank: false, onchange: drawBody }), h("span", { class: "spacer" }), tools), body);
+    const ob = offBadge("derived:" + d.name); if (ob) box.classList.add("off");
+    box.append(h("div", { class: "head" }, name, sel(d, "type", types, { blank: false, onchange: drawBody }), ob, h("span", { class: "spacer" }), tools), body);
     drawBody();
   }, "+ add derived column"));
 }
@@ -429,7 +450,8 @@ function drawDims(s) {
   s.append(h("p", { class: "help" }, "Segments are the slices each metric is computed for. One segment level per row: Product alone, Product × Shop, Product × Region… The first one is the top-level view of the report."));
   s.append(listEditor(cfg.dimensions, () => ({ name: "New segment", columns: [] }), (box, d, tools) => {
     d.columns = d.columns || [];
-    box.append(h("div", { class: "head" }, inp(d, "name", { style: "font-weight:600" }), h("label", { class: "row sub" }, (() => { const c = h("input", { type: "checkbox" }); c.checked = d.drop_nulls !== false; c.addEventListener("change", () => { d.drop_nulls = c.checked; save(); }); return c; })(), "skip rows where these are empty"), h("span", { class: "spacer" }), tools),
+    const ob = offBadge("dim:" + d.name); if (ob) box.classList.add("off");
+    box.append(h("div", { class: "head" }, inp(d, "name", { style: "font-weight:600" }), ob, h("label", { class: "row sub" }, (() => { const c = h("input", { type: "checkbox" }); c.checked = d.drop_nulls !== false; c.addEventListener("change", () => { d.drop_nulls = c.checked; save(); }); return c; })(), "skip rows where these are empty"), h("span", { class: "spacer" }), tools),
       h("div", { class: "sub" }, "Columns (click to add or remove, in order):"), chips(d.columns, columnsKnown()));
   }, "+ add segment level"));
 }
@@ -462,7 +484,8 @@ function drawMetrics(s) {
     };
     const id = inp(m, "id", { style: "font-family:var(--mono);font-weight:600;width:180px" });
     id.addEventListener("change", () => { m.id = m.id.trim().toLowerCase().replace(/[^a-z0-9_]/g, "_"); save(); render(); });
-    box.append(h("div", { class: "head" }, id, h("span", { class: "sub" }, AGGS.find((a) => a[0] === m.agg)?.[1] || ""), h("span", { class: "spacer" }), tools), body);
+    const ob = offBadge("metric:" + m.id); if (ob) box.classList.add("off");
+    box.append(h("div", { class: "head" }, id, h("span", { class: "sub" }, AGGS.find((a) => a[0] === m.agg)?.[1] || ""), ob, h("span", { class: "spacer" }), tools), body);
     drawBody();
   }, "+ add metric"));
 }
@@ -499,7 +522,8 @@ function drawStrategy(s) {
   s.append(h("h3", { style: "font-size:13px;margin:14px 0 4px" }, "Product terms (levers)"));
   s.append(listEditor(st.levers, () => ({ name: "New lever", column: "", edge: "min", where: [] }), (box, lv, tools) => {
     lv.where = lv.where || [];
-    box.append(h("div", { class: "head" }, inp(lv, "name", { style: "font-weight:600" }), h("span", { class: "spacer" }), tools),
+    const ob = offBadge("lever:" + lv.name); if (ob) box.classList.add("off");
+    box.append(h("div", { class: "head" }, inp(lv, "name", { style: "font-weight:600" }), ob, h("span", { class: "spacer" }), tools),
       h("div", { class: "grid" }, field("Column", sel(lv, "column", columnsKnown())), field("Edge to watch", sel(lv, "edge", [["min", "Minimum (e.g. down payment)"], ["max", "Maximum (e.g. limit)"]], { blank: false })),
         field("Edge value", inp(lv, "edge_value", { type: "number", step: "any", ph: "empty = lowest/highest seen" })), field("Tolerance", inp(lv, "tolerance", { type: "number", step: "any" }))),
       h("div", { class: "sub", style: "margin-top:6px" }, "Applies to rows where (e.g. product = consumer durable):"), conditions(lv.where));
@@ -540,7 +564,8 @@ function drawInvestigation(s) {
 function drawActions(s) {
   s.append(h("p", { class: "help" }, "Past actions, read from columns on each application (block date and type, sanction date and type). For each action the engine compares the chosen metric in the weeks before and after, by action type (full block vs random 50%, yellow vs red card). With a neighbour column it also checks whether volume moved to nearby shops after a block."));
   s.append(listEditor(cfg.actions, () => ({ name: "New action", entity_column: "", date_column: "", type_column: "", metric: "", window_weeks: 4 }), (box, a, tools) => {
-    box.append(h("div", { class: "head" }, inp(a, "name", { style: "font-weight:600" }), h("span", { class: "spacer" }), tools),
+    const ob = offBadge("action:" + a.name); if (ob) box.classList.add("off");
+    box.append(h("div", { class: "head" }, inp(a, "name", { style: "font-weight:600" }), ob, h("span", { class: "spacer" }), tools),
       h("div", { class: "grid" },
         field("Entity (who was acted on)", sel(a, "entity_column", columnsKnown())),
         field("Action date column", sel(a, "date_column", columnsKnown())),
@@ -566,88 +591,148 @@ function drawIncidents(s) {
   s.append(h("div", { style: "margin-top:10px" }, h("div", { class: "sub" }, "Trends kept for these segment levels:"), chips(rp.trend_dimensions, cfg.dimensions.map((d) => d.name))));
 }
 
-// Same rules as check_config in fraud_engine.py: core problems stop the run, optional parts are skipped.
-function checkConfig(c) {
-  const errs = [], notes = [];
+// Same rules as check_config in fraud_engine.py: anything built on a column that is not declared
+// switches off, down the chain. Only the date column, filters on undeclared columns, broken
+// definitions, or nothing left stop the run. Returns the cleaned config the engine will use.
+function resolveConfig(src) {
+  const c = normalise(clone(src));
+  const errs = [], notes = [], off = {};
   const declared = new Set(Object.entries(c.columns).filter(([, r]) => r).map(([a]) => a));
-  const known = new Set([...declared, ...c.derived.map((d) => d.name), "ANY_TRIGGER", "WEEK"]);
-  if (c.triggers.format === "flags") for (const n of Object.keys(c.triggers.flags || {})) known.add("TRG__" + n.replace(/[^A-Za-z0-9]/g, "_"));
-  const ok = (x) => !!x && (known.has(x) || /^TRG__|^LEVER_EDGE__/.test(x));
-  const badConds = (conds) => (conds || []).filter((x) => !ok(x.column)).map((x) => x.column || "(empty)");
+  const known = new Set([...declared, "WEEK"]);
+  const offCols = {};
+  const fmtN = (n) => [...n].sort().join(", ");
+  const union = (...sets) => new Set(sets.flatMap((x) => [...x]));
+  const need = (x) => {
+    if (!x) return new Set(["(empty)"]);
+    if (known.has(x)) return new Set();
+    if (offCols[x]) return offCols[x];
+    if (/^LEVER_EDGE__/.test(x)) return new Set();
+    if (/^TRG__/.test(x)) return known.has("ANY_TRIGGER") ? new Set() : (offCols.ANY_TRIGGER || new Set(["TRIGGERS"]));
+    return new Set([x]);
+  };
+  const needConds = (conds) => union(...(conds || []).map((x) => need(x.column)));
   if (!c.source.table) errs.push("Basics: the table or path is empty (fine if you pass df= when you run).");
-  if (!ok(c.time.date_column)) errs.push(`Time: date column ${c.time.date_column || "(empty)"} is not declared.`);
-  for (const x of badConds(c.filters)) errs.push(`Filter: column ${x} is not declared.`);
-  if (c.triggers.format === "concat" && !ok(c.triggers.column)) errs.push(`Triggers: list column ${c.triggers.column || "(empty)"} is not declared.`);
-  const dnames = c.derived.map((d) => d.name);
-  const dupD = [...new Set(dnames.filter((n, i) => dnames.indexOf(n) !== i))];
+  if (need(c.time.date_column).size) errs.push(`Time: date column ${c.time.date_column || "(empty)"} is not declared.`);
+  for (const f of c.filters) if (need(f.column).size) errs.push(`Filter: column ${f.column || "(empty)"} is not declared. Declare it or remove the filter.`);
+  const tr = c.triggers;
+  if (tr.format === "concat" && need(tr.column).size) { notes.push(`Off: triggers (needs ${tr.column || "a trigger column"}).`); off.triggers = need(tr.column); offCols.ANY_TRIGGER = need(tr.column); tr.format = "none"; }
+  else if (tr.format === "flags" && Object.keys(tr.flags || {}).length) { known.add("ANY_TRIGGER"); for (const n of Object.keys(tr.flags)) known.add("TRG__" + n.replace(/[^A-Za-z0-9]/g, "_")); }
+  else if (tr.format === "concat") known.add("ANY_TRIGGER");
+  else offCols.ANY_TRIGGER = new Set(["TRIGGERS"]);
+  const dn = c.derived.map((d) => d.name);
+  const dupD = [...new Set(dn.filter((n, i) => dn.indexOf(n) !== i))];
   if (dupD.length) errs.push("Derived columns: duplicate names " + dupD.join(", "));
-  for (const d of c.derived) {
-    const srcs = { condition: [], shared: [d.column], shared_count: [d.column], bucket: [d.column], days_between: [d.start, d.end] }[d.type || "condition"] || [];
-    for (const x of srcs) if (!ok(x)) errs.push(`Derived ${d.name}: column ${x || "(empty)"} is not declared.`);
-    for (const x of badConds(d.where)) errs.push(`Derived ${d.name}: condition column ${x} is not declared.`);
-    if (d.type === "bucket" && !(d.edges || []).length) errs.push(`Derived ${d.name}: no cut points.`);
-  }
-  for (const d of c.dimensions) for (const x of d.columns || []) if (!ok(x)) errs.push(`Segment ${d.name}: column ${x} is not declared.`);
-  if (!c.dimensions.length) errs.push("Segments: at least one segment level is needed.");
-  const s = c.strategy;
-  const levers = (s.levers || []).filter((lv) => {
-    const miss = (ok(lv.column) ? [] : [lv.column || "(empty)"]).concat(badConds(lv.where));
-    if (miss.length) notes.push(`Lever ${lv.name} skipped: ${miss.join(", ")} not declared.`);
-    return !miss.length;
+  c.derived = c.derived.filter((d) => {
+    const typ = d.type || "condition";
+    const srcs = { condition: [], shared: [d.column], shared_count: [d.column], bucket: [d.column], days_between: [d.start, d.end] }[typ];
+    if (!srcs) { errs.push(`Derived ${d.name}: unknown type ${typ}.`); return false; }
+    if (typ === "bucket" && !(d.edges || []).length) errs.push(`Derived ${d.name}: no cut points.`);
+    const n = union(needConds(d.where), ...srcs.map(need));
+    if (n.size) { offCols[d.name] = n; off["derived:" + d.name] = n; notes.push(`Off: derived column ${d.name} (needs ${fmtN(n)}).`); return false; }
+    known.add(d.name); return true;
+  });
+  const s = c.strategy, leverIds = {};
+  s.levers = (s.levers || []).filter((lv) => {
+    const n = union(need(lv.column), needConds(lv.where));
+    for (const k of ["mean", "edge_n", "base_n", "edge_share"]) leverIds[`lever_${lv.name}_${k}`] = n;
+    if (n.size) { off["lever:" + lv.name] = n; notes.push(`Off: lever ${lv.name} (needs ${fmtN(n)}).`); return false; }
+    return true;
   });
   const ids = c.metrics.map((m) => m.id);
   const dup = [...new Set(ids.filter((x, i) => ids.indexOf(x) !== i))];
   if (dup.length) errs.push("Metrics: duplicate ids " + dup.join(", "));
-  const idset = new Set([...ids, "trg_any_n"]);
-  for (const lv of levers) for (const k of ["mean", "edge_n", "base_n", "edge_share"]) idset.add(`lever_${lv.name}_${k}`);
-  const isM = (x) => idset.has(x) || /^trg_.*_n$/.test(x || "");
-  for (const m of c.metrics) {
-    if (["count_distinct", "sum", "mean", "median", "min", "max"].includes(m.agg)) { if (!m.column) errs.push(`Metric ${m.id}: choose a column.`); else if (!ok(m.column)) errs.push(`Metric ${m.id}: column ${m.column} is not declared.`); }
-    if (m.agg === "ratio") for (const k of ["numerator", "denominator"]) if (!isM(m[k])) errs.push(`Metric ${m.id}: ${k} ${m[k] || "(empty)"} is not a metric.`);
-    if (m.agg === "diff") for (const k of ["left", "right"]) if (!isM(m[k])) errs.push(`Metric ${m.id}: ${k} ${m[k] || "(empty)"} is not a metric.`);
-    if (!["ratio", "diff"].includes(m.agg)) for (const x of badConds(m.where)) errs.push(`Metric ${m.id}: condition column ${x} is not declared.`);
-  }
+  const mdef = Object.fromEntries(c.metrics.map((m) => [m.id, m]));
+  const memo = {};
+  const BASE = ["count", "count_distinct", "sum", "mean", "median", "min", "max"], NEEDCOL = BASE.slice(1);
+  const metricNeeds = (i, stack = []) => {
+    if (i in memo) return memo[i];
+    if (i in leverIds) return leverIds[i];
+    if (/^trg_.*_n$/.test(i || "") && !mdef[i]) return known.has("ANY_TRIGGER") ? new Set() : (offCols.ANY_TRIGGER || new Set(["TRIGGERS"]));
+    const m = mdef[i];
+    if (!m || stack.includes(i)) return null;
+    let n = ["ratio", "diff"].includes(m.agg) ? new Set() : needConds(m.where);
+    if (NEEDCOL.includes(m.agg) && m.column) n = union(n, need(m.column));
+    if (["ratio", "diff"].includes(m.agg)) for (const k of m.agg === "ratio" ? ["numerator", "denominator"] : ["left", "right"]) { const sub = metricNeeds(m[k], [...stack, i]); if (sub) n = union(n, sub); }
+    return (memo[i] = n);
+  };
+  c.metrics = c.metrics.filter((m) => {
+    if (![...BASE, "ratio", "diff"].includes(m.agg)) { errs.push(`Metric ${m.id}: unknown calculation ${m.agg}.`); return false; }
+    if (NEEDCOL.includes(m.agg) && !m.column) { errs.push(`Metric ${m.id}: choose a column.`); return false; }
+    let broken = false;
+    if (["ratio", "diff"].includes(m.agg)) for (const k of m.agg === "ratio" ? ["numerator", "denominator"] : ["left", "right"]) if (metricNeeds(m[k], [m.id]) === null) { errs.push(`Metric ${m.id}: ${k} ${m[k] || "(empty)"} is not a metric.`); broken = true; }
+    if (broken) return false;
+    const n = metricNeeds(m.id);
+    if (n.size) { off["metric:" + m.id] = n; notes.push(`Off: metric ${m.id} (needs ${fmtN(n)}).`); return false; }
+    return true;
+  });
+  const idset = new Set([...c.metrics.map((m) => m.id), ...Object.entries(leverIds).filter(([, n]) => !n.size).map(([i]) => i)]);
+  if (known.has("ANY_TRIGGER")) idset.add("trg_any_n");
+  const isM = (x) => idset.has(x) || (/^trg_.*_n$/.test(x || "") && known.has("ANY_TRIGGER"));
+  const ok = (x) => !!x && !need(x).size;
+  const badConds = (conds) => (conds || []).filter((x) => need(x.column).size).map((x) => x.column || "(empty)");
+  c.dimensions = c.dimensions.filter((d) => {
+    const n = union(...(d.columns || []).map(need));
+    if (n.size) { off["dim:" + d.name] = n; notes.push(`Off: segment level ${d.name} (needs ${fmtN(n)}).`); return false; }
+    return true;
+  });
+  if (!c.dimensions.length) errs.push("Segments: no segment level is left on. Declare its columns or add one.");
+  if (!c.metrics.length) errs.push("Metrics: no metric is left on.");
+  // optional parts that name a column or metric
   const a = c.alerts;
-  if (a.volume_metric && !isM(a.volume_metric)) notes.push(`Alert rules: volume metric ${a.volume_metric} is not a metric, so the minimum volume rule is off.`);
-  if (s.score_column && !ok(s.score_column)) notes.push(`Underwriting changes: score column ${s.score_column} not declared, so the score mix check (PSI) is skipped.`);
-  if (badConds(s.approved_where).length) notes.push(`Underwriting changes: approved population uses ${badConds(s.approved_where).join(", ")}, not declared, so PSI covers applicants only.`);
+  if (a.volume_metric && !isM(a.volume_metric)) { notes.push(`Alert rules: volume metric ${a.volume_metric} is off, so the minimum volume rule is off.`); a.volume_metric = ""; }
+  if (s.score_column && !ok(s.score_column)) { notes.push(`Underwriting changes: score column ${s.score_column} not declared, so the score mix check (PSI) is skipped.`); s.score_column = ""; }
+  if (badConds(s.approved_where).length) { notes.push(`Underwriting changes: approved population uses ${badConds(s.approved_where).join(", ")}, not declared, so PSI covers applicants only.`); s.approved_where = []; }
   const dimNames = c.dimensions.map((d) => d.name);
-  if (s.dimension && !dimNames.includes(s.dimension)) notes.push(`Underwriting changes: segment level ${s.dimension} does not exist, so ${dimNames[0] || ""} is used.`);
-  const dropM = (arr) => (arr || []).filter((x) => !isM(x));
-  if (dropM(s.step_metrics).length) notes.push(`Underwriting changes: step metrics ${dropM(s.step_metrics).join(", ")} are not metrics and are skipped.`);
+  if (s.dimension && !dimNames.includes(s.dimension)) { notes.push(`Underwriting changes: segment level ${s.dimension} is off, so ${dimNames[0] || ""} is used.`); s.dimension = ""; }
+  const keepM = (arr, label) => { const drop = (arr || []).filter((x) => !isM(x)); if (drop.length) notes.push(`${label} ${drop.join(", ")} are off and are skipped.`); return (arr || []).filter(isM); };
+  s.step_metrics = keepM(s.step_metrics, "Underwriting changes: step metrics");
   const iv = c.investigation;
   for (const [k, label] of [["drill_columns", "drill-down"], ["cluster_columns", "cluster"], ["merge_on", "merge"]]) {
     const drop = (iv[k] || []).filter((x) => !ok(x));
     if (drop.length) notes.push(`Investigation: ${label} on ${drop.join(", ")} skipped (not declared).`);
+    iv[k] = (iv[k] || []).filter(ok);
   }
+  const hist = {};
   for (const [k, cols] of Object.entries(iv.history_columns || {})) {
     if (!ok(k)) { notes.push(`Investigation: history for ${k} skipped (${k} not declared).`); continue; }
     const drop = (cols || []).filter((x) => !ok(x));
     if (drop.length) notes.push(`Investigation: history for ${k} leaves out ${drop.join(", ")} (not declared).`);
+    if ((cols || []).filter(ok).length) hist[k] = cols.filter(ok);
   }
-  if (iv.fraud_flag_column && !ok(iv.fraud_flag_column)) notes.push(`Investigation: fraud signal column ${iv.fraud_flag_column} not declared, so clusters show no fraud rate.`);
-  if (dropM(iv.fraud_signal_metrics).length) notes.push(`Investigation: fraud signal metrics ${dropM(iv.fraud_signal_metrics).join(", ")} are not metrics and are skipped.`);
+  iv.history_columns = hist;
+  if (iv.fraud_flag_column && !ok(iv.fraud_flag_column)) { notes.push(`Investigation: fraud signal column ${iv.fraud_flag_column} is off, so clusters show no fraud rate.`); iv.fraud_flag_column = ""; }
+  iv.fraud_signal_metrics = keepM(iv.fraud_signal_metrics, "Investigation: fraud signal metrics");
   if (Number(iv.sample_size || 0)) {
     const miss = (ok(iv.sample_id_column) ? [] : [iv.sample_id_column || "(empty)"]).concat(badConds(iv.sample_where));
-    if (miss.length) notes.push(`Investigation: sample for investigators skipped (${miss.join(", ")} not declared).`);
-    else if (iv.sample_rank_column && !ok(iv.sample_rank_column)) notes.push(`Investigation: sample not ranked (${iv.sample_rank_column} not declared).`);
+    if (miss.length) { notes.push(`Investigation: sample for investigators skipped (${miss.join(", ")} not declared).`); iv.sample_size = 0; }
+    else if (iv.sample_rank_column && !ok(iv.sample_rank_column)) { notes.push(`Investigation: sample not ranked (${iv.sample_rank_column} not declared).`); iv.sample_rank_column = ""; }
   }
-  for (const act of c.actions || []) {
+  c.actions = (c.actions || []).filter((act) => {
     const name = act.name || act.entity_column;
     const miss = [act.entity_column, act.date_column].filter((x) => !ok(x)).map((x) => x || "(empty)");
-    if (miss.length) { notes.push(`Actions: ${name} skipped (${miss.join(", ")} not declared).`); continue; }
-    if (!isM(act.metric)) { notes.push(`Actions: ${name} skipped (metric ${act.metric || "(empty)"} is not a metric).`); continue; }
-    if (act.type_column && !ok(act.type_column)) notes.push(`Actions: ${name} without split by type (${act.type_column} not declared).`);
-    if (act.neighbor_column && !ok(act.neighbor_column)) notes.push(`Actions: ${name} without neighbour check (${act.neighbor_column} not declared).`);
-  }
+    if (miss.length) { off["action:" + act.name] = new Set(miss); notes.push(`Actions: ${name} skipped (${miss.join(", ")} not declared).`); return false; }
+    if (!isM(act.metric)) { off["action:" + act.name] = new Set([act.metric || "a metric"]); notes.push(`Actions: ${name} skipped (metric ${act.metric || "(empty)"} is off).`); return false; }
+    if (act.type_column && !ok(act.type_column)) { notes.push(`Actions: ${name} without split by type (${act.type_column} not declared).`); act.type_column = ""; }
+    if (act.neighbor_column && !ok(act.neighbor_column)) { notes.push(`Actions: ${name} without neighbour check (${act.neighbor_column} not declared).`); act.neighbor_column = ""; }
+    return true;
+  });
   const ic = c.incidents;
-  if (ic.exposure_metric && !isM(ic.exposure_metric)) notes.push(`Incidents: exposure metric ${ic.exposure_metric} is not a metric, so exposure counts as 0 in the ranking.`);
-  if (ic.likelihood_metric && !isM(ic.likelihood_metric)) notes.push(`Incidents: likelihood metric ${ic.likelihood_metric} is not a metric, so likelihood counts as 1 in the ranking.`);
+  if (ic.exposure_metric && !isM(ic.exposure_metric)) { notes.push(`Incidents: exposure metric ${ic.exposure_metric} is off, so exposure counts as 0 in the ranking.`); ic.exposure_metric = ""; }
+  if (ic.likelihood_metric && !isM(ic.likelihood_metric)) { notes.push(`Incidents: likelihood metric ${ic.likelihood_metric} is off, so likelihood counts as 1 in the ranking.`); ic.likelihood_metric = ""; }
   const rp = c.report;
-  for (const k of ["headline_metrics", "capacity_metrics"]) if (dropM(rp[k]).length) notes.push(`Report: ${k.replace("_", " ")} ${dropM(rp[k]).join(", ")} are not metrics and are left out.`);
+  rp.headline_metrics = keepM(rp.headline_metrics, "Report: headline metrics");
+  rp.capacity_metrics = keepM(rp.capacity_metrics, "Report: capacity metrics");
   const dropD = (rp.trend_dimensions || []).filter((x) => !dimNames.includes(x));
-  if (dropD.length) notes.push(`Report: trend segment levels ${dropD.join(", ")} do not exist and are left out.`);
-  return { errs, notes };
+  if (dropD.length) notes.push(`Report: trend segment levels ${dropD.join(", ")} are off and are left out.`);
+  rp.trend_dimensions = (rp.trend_dimensions || []).filter((x) => dimNames.includes(x));
+  for (const k of Object.keys(c.columns)) if (!c.columns[k]) delete c.columns[k];
+  return { clean: c, errs, notes, off };
+}
+const checkConfig = (c) => resolveConfig(c);
+// "Off: needs X" badge for an item that the chain switched off
+function offBadge(key) {
+  const n = resolveConfig(cfg).off[key];
+  return n ? h("span", { class: "pill muted", title: "Declare the column to switch it back on" }, "Off: needs " + [...n].sort().join(", ")) : null;
 }
 
 function validate() {
@@ -655,14 +740,14 @@ function validate() {
   const warns = [];
   if (!cfg.metrics.some((m) => m.alert && m.alert !== "none")) warns.push("No metric has an alert, so nothing will turn red.");
   const unused = Object.entries(cfg.columns).filter(([, r]) => !r).map(([a]) => a);
-  if (unused.length) warns.push(`No real column for ${unused.join(", ")}. Fine if nothing uses them; anything that does is listed above.`);
+  if (unused.length) warns.push(`Not declared: ${unused.join(", ")}. Anything built on them is switched off (listed above).`);
   return { errs, notes, warns };
 }
 
 function exportConfig() {
   const { errs } = validate();
   if (errs.length && !confirm(`${errs.length} problem(s) will stop the run (see section 14). Download anyway?`)) return;
-  download("fraud_config.json", JSON.stringify(cfg, null, 1));
+  download("fraud_config.json", JSON.stringify(resolveConfig(cfg).clean, null, 1));
   setStatus("fraud_config.json downloaded");
 }
 
@@ -675,13 +760,13 @@ function drawExport(s) {
     if (!errs.length) out.append(h("div", { class: "msg ok" }, "Nothing blocks the run."));
     else out.append(h("div", { class: "sub" }, `Must fix (${errs.length}), the run stops on these:`));
     errs.forEach((e) => out.append(h("div", { class: "msg err" }, e)));
-    if (notes.length) out.append(h("div", { class: "sub", style: "margin-top:6px" }, `Will be skipped (${notes.length}), the run goes on without them:`));
+    if (notes.length) out.append(h("div", { class: "sub", style: "margin-top:6px" }, `Switched off or skipped (${notes.length}), because a column they need is not declared. They are not in the downloaded file:`));
     notes.forEach((e) => out.append(h("div", { class: "msg info" }, e)));
     warns.forEach((e) => out.append(h("div", { class: "msg info" }, e)));
-    pre.value = JSON.stringify(cfg, null, 1);
+    pre.value = JSON.stringify(resolveConfig(cfg).clean, null, 1);
   };
   exportRefresh();
-  s.append(h("p", { class: "help" }, "The JSON below is the current config and follows every change you make. Download it, then run it in Python with your Spark session:"),
+  s.append(h("p", { class: "help" }, "The JSON below is what Download JSON writes: only the parts your declared columns support. It follows every change you make. Download it, then run it in Python with your Spark session:"),
     h("pre", {}, h("code", {}, `import fraud_engine as fe\nresults = fe.run("fraud_config.json", spark,\n                 out_path="fraud_results.json",\n                 history_path="incident_history.json")`)),
     h("p", { class: "help" }, "Then open fraud_results.json in the Report tab. If your browser saves it as fraud_config (1).json, rename it or give the engine that name, or it will read the old file."),
     h("div", { class: "row" }, h("button", { class: "btn primary", onclick: exportConfig }, "Download JSON")), out,

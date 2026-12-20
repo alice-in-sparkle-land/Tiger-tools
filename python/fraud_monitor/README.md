@@ -28,14 +28,18 @@ Open the results JSON in the page's Report tab.
 
 ## Columns you don't have
 
-Declare only the columns your table has. Before Spark reads anything, the engine checks every place the config names a column or a metric:
+Declare only the columns your table has. The config follows from that: anything built on a column you don't declare switches off by itself, down the chain. A derived column, then the metrics built on it, the metrics built on those, segment levels, levers, triggers, and every investigation, action or report choice that names them. Each one prints a note (`[fraud_monitor ...] skipped: Off: metric shared_device_rate (needs DEVICE_ID).`) and is listed in the report's appendix. Declare the column later and it comes back.
 
-- **Must fix (the run stops, all listed at once):** the date column, filters, triggers, derived columns, segments and metrics, because their numbers would be wrong without the column.
-- **Skipped with a note (the run goes on):** drill-downs, clusters, shop and staff history, the investigator sample, levers, the score mix check, an action type such as employee sanctions, its type split or neighbour check, and report choices. Each note prints as `[fraud_monitor ...] skipped: ...` and is listed in the report's appendix.
-- A fixed name with an empty real column is ignored if nothing uses it.
-- If a column you use is missing from the data, the message suggests the right name when only upper/lower case differs.
+The run stops, before Spark reads anything and with one list, only when:
 
-The page's section 14 shows the same two lists, and removing a column row tells you what it would break or skip.
+- the date column is not declared;
+- a filter uses a column that is not declared (dropping a filter would change which applications every number covers, so you decide);
+- a definition is broken: unknown calculation, duplicate id, a ratio naming something that is not a metric, a sum with no column;
+- nothing is left: no segment level or no metric switched on.
+
+A fixed name with an empty real column is simply not declared. If a column you use is missing from the data, the message suggests the right name when only upper/lower case differs.
+
+On the page: it starts empty; every column picker offers only declared columns; ★ marks the columns you must declare (the date column, and any column a filter uses); each column shows what switches off without it; switched-off items stay in their section, greyed, with "Off: needs X"; Download JSON writes only what is switched on.
 
 ## What each step does
 
@@ -83,7 +87,7 @@ python python/fraud_monitor/tests/test_dummy_run.py
 python python/fraud_monitor/tests/test_missing_columns.py
 ```
 
-`tests/test_missing_columns.py` runs a table with only 23 columns (no district, outstanding, device, FPD60 or employee sanctions) and checks the must-fix list, the skipped parts, and that the planted cases are still found; plus broken configs.
+`tests/test_missing_columns.py` runs a table with only 23 columns (no district, outstanding, device, FPD60 or employee sanctions) with the full example config: it runs as it is, the right parts switch off, and the planted cases are still found; plus chains and broken configs.
 
 `test_dummy_run.py` runs the engine after `from pyspark.sql.functions import *` on the dummy data and checks that the ring is labelled a fraud attack, the cash loan move an underwriting change, the revolving limit step is logged with its week, and a look-back run works.
 

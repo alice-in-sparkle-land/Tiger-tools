@@ -94,41 +94,75 @@ def load_config(path_or_dict) -> dict:
 
 
 def check_config(cfg: dict) -> tuple[dict, list[str], list[str]]:
-    """Check every place the config names a column or a metric, before Spark starts.
+    """Make the config follow the columns you declared, before Spark starts.
 
     Returns (cleaned config, errors, notes).
-    - errors: core parts whose numbers would be wrong without the column (date, filters, derived
-      columns, triggers, segments, metrics). The run stops and lists them all at once.
-    - notes: optional parts that are skipped because a column or metric they name is not declared
-      (drill-downs, clusters, history, sample, levers, PSI, actions, report choices). The run goes on.
+    Anything built on a column that is not declared is switched off, down the chain: a derived
+    column, the metrics built on it, the metrics built on those, segment levels, levers, triggers,
+    and every investigation, action or report choice that names them. Each one gets a note.
+    The run stops (errors) only when: the date column is not declared, a filter uses a column that is
+    not declared (dropping it would change which applications every number covers), a definition is
+    incomplete or broken (unknown calculation, duplicate id, a ratio naming something that is not a
+    metric), or nothing is left to report on.
     A column is declared when it has a real column name. An empty mapping nothing uses is ignored.
     """
     cfg = json.loads(json.dumps(cfg))
     errs, notes = [], []
     declared = {a for a, r in cfg["columns"].items() if r not in (None, "", "<column>")}
-    derived_names = [d.get("name") for d in cfg["derived"]]
-    trig = cfg.get("triggers", {}) or {}
-    known = _KnownCols(declared | set(derived_names) | {"ANY_TRIGGER", "WEEK"})
-    for name in trig.get("flags", {}) or {}:
-        known.add(_trig_col(name))
-    ok = lambda c: bool(c) and c in known
+    known = set(declared) | {"WEEK"}
+    off_cols: dict = {}          # column made by the config but switched off -> root columns it needs
+    fmt_needs = lambda n: ", ".join(sorted(n))
 
-    def bad_conds(conds):
-        return [c.get("column") or "(empty)" for c in conds or [] if not ok(c.get("column"))]
+    def need(c) -> set:
+        if not c:
+            return {"(empty)"}
+        if c in known:
+            return set()
+        if c in off_cols:
+            return off_cols[c]
+        if str(c).startswith("LEVER_EDGE__"):
+            return set()
+        if str(c).startswith("TRG__"):
+            return set() if "ANY_TRIGGER" in known else off_cols.get("ANY_TRIGGER", {"TRIGGERS"})
+        return {c}
 
-    # --- core: the run stops ---
+    def need_conds(conds) -> set:
+        out = set()
+        for c in conds or []:
+            out |= need(c.get("column"))
+        return out
+
+    # --- the run stops on these ---
     if not (cfg.get("source", {}) or {}).get("table") and not cfg.get("_df_given"):
         errs.append("Basics: the table or path is empty.")
     dc = cfg["time"].get("date_column")
-    if not ok(dc):
+    if need(dc):
         errs.append(f"Time: date column '{dc or '(empty)'}' is not declared.")
-    for c in bad_conds(cfg["filters"]):
-        errs.append(f"Filter: column '{c}' is not declared.")
-    if trig.get("format") == "concat" and not ok(trig.get("column")):
-        errs.append(f"Triggers: list column '{trig.get('column') or '(empty)'}' is not declared.")
-    dups = sorted({n for n in derived_names if derived_names.count(n) > 1})
+    for c in cfg["filters"]:
+        if need(c.get("column")):
+            errs.append(f"Filter: column '{c.get('column') or '(empty)'}' is not declared. Declare it or remove the filter.")
+
+    # --- triggers ---
+    trig = cfg.setdefault("triggers", {"format": "none"})
+    tf = trig.get("format", "none")
+    if tf == "concat" and need(trig.get("column")):
+        notes.append(f"Off: triggers (needs {trig.get('column') or 'a trigger column'}).")
+        off_cols["ANY_TRIGGER"] = need(trig.get("column"))
+        trig["format"] = "none"
+    elif tf == "flags" and trig.get("flags"):
+        known.add("ANY_TRIGGER")
+        known |= {_trig_col(n) for n in trig["flags"]}
+    elif tf == "concat":
+        known.add("ANY_TRIGGER")
+    else:
+        off_cols["ANY_TRIGGER"] = {"TRIGGERS"}
+
+    # --- derived columns, in order ---
+    names = [d.get("name") for d in cfg["derived"]]
+    dups = sorted({n for n in names if names.count(n) > 1})
     if dups:
-        errs.append("Derived columns: duplicate names " + ", ".join(dups) + ".")
+        errs.append("Derived columns: duplicate names " + ", ".join(map(str, dups)) + ".")
+    keep_derived = []
     for d in cfg["derived"]:
         typ = d.get("type", "condition")
         srcs = {"condition": [], "shared": [d.get("column")], "shared_count": [d.get("column")],
@@ -136,59 +170,114 @@ def check_config(cfg: dict) -> tuple[dict, list[str], list[str]]:
         if srcs is None:
             errs.append(f"Derived {d.get('name')}: unknown type '{typ}'.")
             continue
-        for c in srcs:
-            if not ok(c):
-                errs.append(f"Derived {d.get('name')}: column '{c or '(empty)'}' is not declared.")
-        for c in bad_conds(d.get("where")):
-            errs.append(f"Derived {d.get('name')}: condition column '{c}' is not declared.")
         if typ == "bucket" and not d.get("edges"):
             errs.append(f"Derived {d.get('name')}: no cut points.")
-    for d in cfg["dimensions"]:
-        for c in d.get("columns", []) or []:
-            if not ok(c):
-                errs.append(f"Segment '{d.get('name')}': column '{c}' is not declared.")
-    if not cfg["dimensions"]:
-        errs.append("Segments: at least one segment level is needed.")
+        n = need_conds(d.get("where"))
+        for c in srcs:
+            n |= need(c)
+        if n:
+            off_cols[d.get("name")] = n
+            notes.append(f"Off: derived column {d.get('name')} (needs {fmt_needs(n)}).")
+        else:
+            known.add(d.get("name"))
+            keep_derived.append(d)
+    cfg["derived"] = keep_derived
 
-    # levers are optional, but they add metrics, so settle them before checking metric references
+    # --- levers ---
     s = cfg.setdefault("strategy", {})
-    levers = []
+    levers, lever_ids = [], {}
     for lv in s.get("levers", []) or []:
-        miss = ([] if ok(lv.get("column")) else [lv.get("column") or "(empty)"]) + bad_conds(lv.get("where"))
-        if miss:
-            notes.append(f"Lever '{lv.get('name')}' skipped: {', '.join(miss)} not declared.")
+        n = need(lv.get("column")) | need_conds(lv.get("where"))
+        ids = {f"lever_{lv.get('name')}_{k}" for k in ("mean", "edge_n", "base_n", "edge_share")}
+        for i in ids:
+            lever_ids[i] = n
+        if n:
+            notes.append(f"Off: lever {lv.get('name')} (needs {fmt_needs(n)}).")
         else:
             levers.append(lv)
     s["levers"] = levers
 
+    # --- metrics, following ratios and differences ---
     ids = [m.get("id") for m in cfg["metrics"]]
-    dupm = sorted({i for i in ids if ids.count(i) > 1})
+    dupm = sorted({i for i in ids if ids.count(i) > 1}, key=str)
     if dupm:
         errs.append("Metrics: duplicate ids " + ", ".join(map(str, dupm)) + ".")
-    idset = set(ids) | {"trg_any_n"}
-    for lv in levers:
-        idset |= {f"lever_{lv['name']}_{k}" for k in ("mean", "edge_n", "base_n", "edge_share")}
-    is_metric = lambda x: x in idset or (isinstance(x, str) and x.startswith("trg_") and x.endswith("_n"))
+    mdef = {m.get("id"): m for m in cfg["metrics"]}
+    memo: dict = {}
+
+    def metric_needs(i, stack=()):
+        """Root columns a metric needs (empty set = on); None = not a metric at all."""
+        if i in memo:
+            return memo[i]
+        if i in lever_ids:
+            return lever_ids[i]
+        if isinstance(i, str) and i.startswith("trg_") and i.endswith("_n") and i not in mdef:
+            return set() if "ANY_TRIGGER" in known else off_cols.get("ANY_TRIGGER", {"TRIGGERS"})
+        m = mdef.get(i)
+        if m is None or i in stack:
+            return None
+        agg = m.get("agg")
+        n = need_conds(m.get("where")) if agg not in DERIVED_AGGS else set()
+        if agg in BASE_AGGS - {"count"} and m.get("column"):
+            n |= need(m.get("column"))
+        if agg in DERIVED_AGGS:
+            for k in ("numerator", "denominator") if agg == "ratio" else ("left", "right"):
+                sub = metric_needs(m.get(k), stack + (i,))
+                if sub is not None:
+                    n |= sub
+        memo[i] = n
+        return n
+
+    keep_metrics = []
     for m in cfg["metrics"]:
         mid, agg = m.get("id"), m.get("agg")
         if agg not in BASE_AGGS | DERIVED_AGGS:
             errs.append(f"Metric {mid}: unknown calculation '{agg}'.")
-        if agg in BASE_AGGS - {"count"}:
-            if not m.get("column"):
-                errs.append(f"Metric {mid}: '{agg}' needs a column.")
-            elif not ok(m.get("column")):
-                errs.append(f"Metric {mid}: column '{m.get('column')}' is not declared.")
+            continue
+        if agg in BASE_AGGS - {"count"} and not m.get("column"):
+            errs.append(f"Metric {mid}: '{agg}' needs a column.")
+            continue
+        broken = False
         if agg in DERIVED_AGGS:
             for k in ("numerator", "denominator") if agg == "ratio" else ("left", "right"):
-                if not is_metric(m.get(k)):
+                if metric_needs(m.get(k), (mid,)) is None:
                     errs.append(f"Metric {mid}: {k} '{m.get(k) or '(empty)'}' is not a metric.")
-        for c in bad_conds(m.get("where")):
-            errs.append(f"Metric {mid}: condition column '{c}' is not declared.")
+                    broken = True
+        if broken:
+            continue
+        n = metric_needs(mid)
+        if n:
+            notes.append(f"Off: metric {mid} (needs {fmt_needs(n)}).")
+        else:
+            keep_metrics.append(m)
+    cfg["metrics"] = keep_metrics
+    idset = {m.get("id") for m in keep_metrics} | {i for i, n in lever_ids.items() if not n}
+    if "ANY_TRIGGER" in known:
+        idset.add("trg_any_n")
+    is_metric = lambda x: x in idset or (isinstance(x, str) and x.startswith("trg_") and x.endswith("_n") and "ANY_TRIGGER" in known)
+    ok = lambda c: bool(c) and not need(c)
+    bad_conds = lambda conds: [c.get("column") or "(empty)" for c in conds or [] if need(c.get("column"))]
 
-    # --- optional: skipped with a note ---
+    # --- segment levels ---
+    dims = []
+    for d in cfg["dimensions"]:
+        n = set()
+        for c in d.get("columns", []) or []:
+            n |= need(c)
+        if n:
+            notes.append(f"Off: segment level '{d.get('name')}' (needs {fmt_needs(n)}).")
+        else:
+            dims.append(d)
+    cfg["dimensions"] = dims
+    if not dims:
+        errs.append("Segments: no segment level is left on. Declare its columns or add one.")
+    if not keep_metrics:
+        errs.append("Metrics: no metric is left on.")
+
+    # --- optional parts that name a column or metric: skipped with a note ---
     a = cfg["alerts"]
     if a.get("volume_metric") and not is_metric(a["volume_metric"]):
-        notes.append(f"Alert rules: volume metric '{a['volume_metric']}' is not a metric, so the minimum volume rule is off.")
+        notes.append(f"Alert rules: volume metric '{a['volume_metric']}' is off, so the minimum volume rule is off.")
         a["volume_metric"] = ""
     if s.get("score_column") and not ok(s["score_column"]):
         notes.append(f"Underwriting changes: score column '{s['score_column']}' not declared, so the score mix check (PSI) is skipped.")
@@ -202,7 +291,7 @@ def check_config(cfg: dict) -> tuple[dict, list[str], list[str]]:
         s["dimension"] = ""
     drop = [x for x in s.get("step_metrics", []) or [] if not is_metric(x)]
     if drop:
-        notes.append("Underwriting changes: step metrics " + ", ".join(drop) + " are not metrics and are skipped.")
+        notes.append("Underwriting changes: step metrics " + ", ".join(drop) + " are off and are skipped.")
         s["step_metrics"] = [x for x in s.get("step_metrics", []) if is_metric(x)]
 
     iv = cfg.setdefault("investigation", {})
@@ -227,7 +316,7 @@ def check_config(cfg: dict) -> tuple[dict, list[str], list[str]]:
         iv["fraud_flag_column"] = ""
     drop = [x for x in iv.get("fraud_signal_metrics", []) or [] if not is_metric(x)]
     if drop:
-        notes.append("Investigation: fraud signal metrics " + ", ".join(drop) + " are not metrics and are skipped.")
+        notes.append("Investigation: fraud signal metrics " + ", ".join(drop) + " are off and are skipped.")
         iv["fraud_signal_metrics"] = [x for x in iv["fraud_signal_metrics"] if is_metric(x)]
     if int(iv.get("sample_size", 0) or 0):
         miss = ([] if ok(iv.get("sample_id_column")) else [iv.get("sample_id_column") or "(empty)"]) + bad_conds(iv.get("sample_where"))
@@ -243,7 +332,7 @@ def check_config(cfg: dict) -> tuple[dict, list[str], list[str]]:
         name = act.get("name") or act.get("entity_column")
         miss = [c or "(empty)" for c in (act.get("entity_column"), act.get("date_column")) if not ok(c)]
         if miss or not is_metric(act.get("metric")):
-            why = ", ".join(miss) + " not declared" if miss else f"metric '{act.get('metric') or '(empty)'}' is not a metric"
+            why = ", ".join(miss) + " not declared" if miss else f"metric '{act.get('metric') or '(empty)'}' is off"
             notes.append(f"Actions: '{name}' skipped ({why}).")
             continue
         for k, label in (("type_column", "split by type"), ("neighbor_column", "neighbour check")):
@@ -256,13 +345,13 @@ def check_config(cfg: dict) -> tuple[dict, list[str], list[str]]:
     ic = cfg.setdefault("incidents", {})
     for k, label in (("exposure_metric", "exposure counts as 0"), ("likelihood_metric", "likelihood counts as 1")):
         if ic.get(k) and not is_metric(ic[k]):
-            notes.append(f"Incidents: {k.replace('_', ' ')} '{ic[k]}' is not a metric, so {label} in the ranking.")
+            notes.append(f"Incidents: {k.replace('_', ' ')} '{ic[k]}' is off, so {label} in the ranking.")
             ic[k] = ""
     rp = cfg.setdefault("report", {})
     for k in ("headline_metrics", "capacity_metrics"):
         drop = [x for x in rp.get(k, []) or [] if not is_metric(x)]
         if drop:
-            notes.append(f"Report: {k.replace('_', ' ')} " + ", ".join(drop) + " are not metrics and are left out.")
+            notes.append(f"Report: {k.replace('_', ' ')} " + ", ".join(drop) + " are off and are left out.")
             rp[k] = [x for x in rp[k] if is_metric(x)]
     drop = [x for x in rp.get("trend_dimensions", []) or [] if x not in dim_names]
     if drop:
