@@ -27,6 +27,11 @@ The requirements doc (purpose, each step's inputs, what it does and produces, co
 
 ## Change log
 
+### 2026-12-21: trend charts start at 0
+
+- **Asked:** "Y axis starts at 0."
+- **Built:** `drawTrend` (in-place segment panels and the trend explorer) runs the y axis from 0 (lower only if a value is negative), with 10% headroom above the highest point.
+
 ### 2026-12-21: underwriting check on several levels (e.g. per phone model)
 
 - **Asked:** a second product column (phone model) — answered: add it in Columns and a "Product × Model" segment level, no code change. Then: "How to see underwriting change on that new column too?" → make the underwriting check take several levels → "Yeah."

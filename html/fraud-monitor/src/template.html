@@ -1064,7 +1064,8 @@ function drawTrend(box, pts, met, M, segLabel, height = 240) {
   if (!pts.length) { box.append(h("p", { class: "sub" }, "No weekly data for this choice.")); return; }
   const W = Math.max(box.clientWidth || 700, 280), H = height, m = { l: 56, r: 16, t: 14, b: 28 };
   const f = M[met]?.format;
-  const ys = pts.map((p) => p.value); let lo = Math.min(...ys), hi = Math.max(...ys); if (lo === hi) { lo -= 1; hi += 1; } const pad = (hi - lo) * 0.1; lo = Math.max(0, lo - pad); hi += pad;
+  // y axis from 0, so a move reads at its true size (below 0 only for values that are)
+  const ys = pts.map((p) => p.value); let lo = Math.min(0, ...ys), hi = Math.max(...ys); if (hi === lo) hi = lo + 1; hi += (hi - lo) * 0.1;
   const x = (i) => m.l + (pts.length === 1 ? 0 : (i / (pts.length - 1)) * (W - m.l - m.r));
   const y = (v) => H - m.b - ((v - lo) / (hi - lo)) * (H - m.t - m.b);
   const ns = "http://www.w3.org/2000/svg";
