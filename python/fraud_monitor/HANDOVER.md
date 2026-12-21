@@ -27,6 +27,12 @@ The requirements doc (purpose, each step's inputs, what it does and produces, co
 
 ## Change log
 
+### 2026-12-21: fix "Timestamp 2026-10-05 00:00:00" error
+
+- **Reported:** "Timestamp 2026-10-05 00:00:00 error" (on the owner's run).
+- **Cause (most likely):** writing `segment_series` built a week → position dict from `long["WEEK"].unique()` and looked it up with the week values of each row. On older numpy/pandas (Python 3.9 servers) `unique()` gives numpy dates, which are not equal dict keys to pandas Timestamps, so the lookup raises `KeyError: Timestamp('…')`. pandas 2.2 / 3 return Timestamps, so it never showed here (could not install pandas 1.x on this machine's Python 3.13 to reproduce exactly).
+- **Fixed:** the weeks are keyed as "YYYY-MM-DD" text on both sides. Both tests pass.
+
 ### 2026-12-21: report tabs, short incident cards, lighter investigation
 
 - **Asked:** "make [the investigation] as short as possible cuz I don't find it useful much" → both shorter in the report and faster to run ("1 for both"). "Can I have horizontal tabs rather than scrolling down?" → the Report tab.
