@@ -27,6 +27,12 @@ The requirements doc (purpose, each step's inputs, what it does and produces, co
 
 ## Change log
 
+### 2026-12-21: fold the green, open a segment in place
+
+- **Asked:** "Can we collapse the green? And make the segment clickable? Like showing appendix when we saw that segment, not scrolling down for the trend?" Restated: greens fold into one line (and watch-only rows on the watch list); clicking a segment anywhere opens a panel in place with its trend, its metrics vs baseline and its history; the engine keeps weekly series for red/amber segments at any level so shops have a trend. → "Ok".
+- **Built:** engine writes `segment_series` (`weeks` once, then per "dimension\u0001segment" the alerting metrics plus volume and exposure, in week order, 6 significant digits). Page: `drawTrend` taken out of the trend explorer and reused; charts scale to their box; `segLink` opens `segPanel` under its table row or inside its incident card; `foldRow` folds green products, watch-only rows and the panel's count/amount metrics. Appendix search ignores panel and fold rows.
+- **Checked:** on the dummy example: portfolio shows CD and CL with "1 green: RL ▸"; CD's panel shows its trend and 8 alerting metrics; S017 from the flagged list shows its FPD0 trend; watch list shows 6 amber rows and a fold; no sideways scroll at 360px with three panels open; both engine tests pass.
+
 ### 2026-12-21: search in the report appendix
 
 - **Asked:** "A search by typing in appendix too." Restated: a search box in the appendix that filters as you type across flagged segments, other incidents, metric definitions, skipped parts, and the trend explorer's pickers. → "Yes please".

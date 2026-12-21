@@ -78,7 +78,7 @@ What makes it scale:
 - **Investigation** computes only the metrics each drill-down needs.
 - **Only the columns the config uses** are read and cached.
 - **Spark → pandas copies use Arrow** when pyarrow is installed; your Spark settings are restored after the run.
-- **The results file** keeps every segment of the first level, the watch list of the first two levels, and red / amber segments of any level. Set `"report": {"keep_all_segments": true}` to keep everything.
+- **The results file** keeps a compact weekly series (`segment_series`) for every red and amber segment at any level, for the report's in-place panels (about 20 KB for 14 segments). It keeps every segment of the first level, the watch list of the first two levels, and red / amber segments of any level. Set `"report": {"keep_all_segments": true}` to keep everything.
 - **Each step prints its time and how long is left** (see "How long will it take?" above).
 
 Most of the remaining time is Spark work (the metric aggregations and the investigation drill-downs), which grows with the cluster.

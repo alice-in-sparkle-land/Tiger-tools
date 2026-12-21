@@ -1760,8 +1760,27 @@ def _run(cfg, spark, out_path, history_path, df, sample_path, review, clock) -> 
     else:
         ev_out, seg_out = ev, seg_stat
 
+    # weekly series for every red / amber segment at any level, so the report can show its trend in
+    # place: compact (weeks once, values in week order), alerting metrics plus volume and exposure only
+    flagged_keys = set(zip(seg_stat.loc[seg_stat["status"].isin(["red", "amber"]), "dimension"],
+                           seg_stat.loc[seg_stat["status"].isin(["red", "amber"]), "segment"]))
+    keep_m = {m["id"] for m in metrics if m.get("alert", "none") != "none" and not m.get("hidden")}
+    keep_m |= {x for x in (cfg["alerts"].get("volume_metric"), cfg.get("incidents", {}).get("exposure_metric")) if x}
+    weeks = sorted(long["WEEK"].dropna().unique())
+    week_ix = {w: i for i, w in enumerate(weeks)}
+    series: dict = {}
+    if flagged_keys:
+        sub = long[long["metric"].isin(keep_m)]
+        sub = sub[[k in flagged_keys for k in zip(sub["dimension"], sub["segment"])]]
+        for (dim, seg, met), g in sub.groupby(["dimension", "segment", "metric"], sort=False):
+            vals = [None] * len(weeks)
+            for w, v in zip(g["WEEK"], g["value"]):
+                vals[week_ix[w]] = None if pd.isna(v) else float(f"{float(v):.6g}")
+            series.setdefault(f"{dim}\u0001{seg}", {})[met] = vals
+
     results = {
         "engine_version": ENGINE_VERSION,
+        "segment_series": {"weeks": [pd.Timestamp(w).strftime("%Y-%m-%d") for w in weeks], "series": series},
         "generated_at": datetime.now().strftime("%Y-%m-%d %H:%M"),
         "title": cfg.get("title", "Weekly fraud report"),
         "review_mode": review or bool(cfg["time"].get("report_week")),
