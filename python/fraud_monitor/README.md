@@ -22,7 +22,16 @@ results = fe.run("fraud_config.json", spark,
 - Pass a Spark DataFrame you already have: `fe.run(cfg, spark, df=my_df, ...)`. `cfg` can be a path or a dict.
 - **From pandas:** convert with blanks as real empty values, `sdf = spark.createDataFrame(pdf.astype(object).where(pdf.notna(), None))`, then pass `df=sdf`. A plain `spark.createDataFrame(pdf)` turns blank text into "nan" (the run stops) and blank numbers into NaN (counted as not empty, so FPD30 rates go wrong silently).
 - **Look back at a past week:** `fe.run("fraud_config.json", spark, out_path="review.json", report_week="2026-10-14")`. Any date in that week. It is judged against the baseline weeks just before it, and the incident history is not changed.
-- Shell: `python fraud_engine.py fraud_config.json fraud_results.json [incident_history.json] [--week 2026-10-14]`.
+- **How long will it take?** By default the run first times two small trial runs and prints an estimate, then every step prints how long is left:
+
+  ```
+  [fraud_monitor] estimated total: about 1m13s (estimating took 49s; assumes 15 flagged segments, ...)
+  [fraud_monitor    21s] prepared: 28 columns, data through 2026-12-13; ... · about 1m09s left
+  [fraud_monitor    45s] status for week 2026-12-07: ... · about 39s left
+  ```
+
+  `estimate_only=True` returns just the estimate without running. `estimate_first=False` skips it (the trials cost under a minute: a warm-up on 3,000 rows, then about 1.25% and 5% of the rows, 10k to 400k, investigating at most 3 segments).
+- Shell: `python fraud_engine.py fraud_config.json fraud_results.json [incident_history.json] [--week 2026-10-14] [--estimate-only | --no-estimate]`.
 
 Open the results JSON in the page's Report tab.
 
@@ -70,7 +79,7 @@ What makes it scale:
 - **Only the columns the config uses** are read and cached.
 - **Spark → pandas copies use Arrow** when pyarrow is installed; your Spark settings are restored after the run.
 - **The results file** keeps every segment of the first level, the watch list of the first two levels, and red / amber segments of any level. Set `"report": {"keep_all_segments": true}` to keep everything.
-- **Each step prints its time**, e.g. `[fraud_monitor   54.1s] status for week 2026-12-07: ...`.
+- **Each step prints its time and how long is left** (see "How long will it take?" above).
 
 Most of the remaining time is Spark work (the metric aggregations and the investigation drill-downs), which grows with the cluster.
 

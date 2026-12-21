@@ -36,3 +36,7 @@ print("weekly run: OK")
 old = ns["run"]("example_config.json", spark, report_week="2026-12-02")
 assert old["report_week"] == "2026-11-30" and old["review_mode"], old["report_week"]
 print("look-back run: OK")
+
+est = ns["run"]("example_config.json", spark, estimate_only=True)
+assert est["seconds"] > 0 and "prepare" in est["plan"] and "investigate" in est["plan"], est
+print(f"estimate only: OK (about {est['seconds']:.0f}s)")

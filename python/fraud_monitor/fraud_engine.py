@@ -50,7 +50,7 @@ from pyspark.sql import DataFrame, SparkSession, Window
 from pyspark.sql import functions as F
 
 # A notebook may have run `from pyspark.sql.functions import *`, which replaces these built-ins.
-_sum, _max, _min, _abs = _bi.sum, _bi.max, _bi.min, _bi.abs
+_sum, _max, _min, _abs, _round = _bi.sum, _bi.max, _bi.min, _bi.abs, _bi.round
 
 ENGINE_VERSION = "1.0"
 
@@ -387,17 +387,26 @@ def _trig_col(name: str) -> str:
 def load_data(spark: SparkSession, cfg: dict, df: DataFrame | None = None) -> DataFrame:
     """Read the source and rename real columns to the config aliases."""
     if df is None:
-        src = cfg.get("source", {})
-        fmt = (src.get("format") or "table").lower()
-        path = src.get("table") or src.get("path")
-        if not path:
-            raise ValueError("source.table is not set in the config.")
-        if fmt == "table":
-            df = spark.table(path)
-        elif fmt == "csv":
-            df = spark.read.option("header", True).option("inferSchema", True).csv(path)
-        else:
-            df = spark.read.format(fmt).load(path)
+        df = read_source(spark, cfg)
+    return _select_columns(df, cfg)
+
+
+def read_source(spark: SparkSession, cfg: dict) -> DataFrame:
+    """The source table or files as they are (real column names), read lazily."""
+    src = cfg.get("source", {})
+    fmt = (src.get("format") or "table").lower()
+    path = src.get("table") or src.get("path")
+    if not path:
+        raise ValueError("source.table is not set in the config.")
+    if fmt == "table":
+        return spark.table(path)
+    if fmt == "csv":
+        return spark.read.option("header", True).option("inferSchema", True).csv(path)
+    return spark.read.format(fmt).load(path)
+
+
+def _select_columns(df: DataFrame, cfg: dict) -> DataFrame:
+    """Rename the real columns in use to the fixed names; stop if one is missing."""
     real_cols = set(df.columns)
     used = used_aliases(cfg)
     missing = [f"{a} -> {r}" for a, r in cfg["columns"].items() if r and a in used and r not in real_cols]
@@ -1435,20 +1444,182 @@ def _records(pdf: pd.DataFrame) -> list[dict]:
     return recs
 
 
+# --------------------------------------------------------------------------
+# Timing: how long each step takes, and how long is left
+# --------------------------------------------------------------------------
+
+def _fmt_secs(x: float) -> str:
+    x = _max(0, int(_round(x)))
+    return f"{x // 60}m{x % 60:02d}s" if x >= 60 else f"{x}s"
+
+
+class _Clock:
+    """Times each step of a run, counts the Spark jobs it starts, and prints how much is left.
+
+    `plan` maps step -> estimated seconds (from the trial runs). As steps finish, the estimate of
+    what is left is corrected by how far finished steps of the same kind ran over or under."""
+
+    def __init__(self, spark, quiet: bool = False, plan: dict | None = None, replan=None):
+        self.t0 = time.time()
+        self.quiet, self.plan, self.replan = quiet, plan, replan
+        self.actual, self.jobs, self.extra = {}, {}, {}
+        self.cur, self.cur_t = None, None
+        try:
+            self.sc = spark.sparkContext
+        except Exception:      # Spark Connect has no SparkContext: no job counts, timing still works
+            self.sc = None
+
+    def start(self, phase: str):
+        self.cur, self.cur_t = phase, time.time()
+        if self.sc is not None:
+            try:
+                self.sc.setJobGroup("fraud_monitor:" + phase, phase)
+            except Exception:
+                pass
+
+    def done(self, msg: str | None = None):
+        if self.cur is not None:
+            self.actual[self.cur] = time.time() - self.cur_t
+            if self.sc is not None:
+                try:
+                    self.jobs[self.cur] = len(self.sc.statusTracker().getJobIdsForGroup("fraud_monitor:" + self.cur))
+                except Exception:
+                    pass
+            self.cur = None
+            if self.replan:
+                self.replan(self)
+        if msg:
+            self.say(msg)
+
+    def left(self):
+        """Estimated seconds left. A step is corrected only by how steps of the same kind ran
+        (the metric steps by the finished metric steps): a slow load says little about the rest."""
+        if not self.plan:
+            return None
+        kind = lambda p: p.split(":")[0]
+        total = 0.0
+        for p, est in self.plan.items():
+            if p in self.actual:
+                continue
+            same = [q for q in self.actual if q in self.plan and kind(q) == kind(p)]
+            e = _sum(self.plan[q] for q in same)
+            corr = _min(2.0, _max(0.5, _sum(self.actual[q] for q in same) / e)) if same and e > 1 else 1.0
+            total += est * corr
+        return total
+
+    def say(self, msg: str):
+        if self.quiet:
+            return
+        left = self.left()
+        tail = f" · about {_fmt_secs(left)} left" if left is not None and left >= 1 else ""
+        print(f"[fraud_monitor {_fmt_secs(time.time() - self.t0):>6}] {msg}{tail}", flush=True)
+
+    def stop(self):
+        if self.sc is not None:
+            try:
+                self.sc.setLocalProperty("spark.jobGroup.id", None)
+                self.sc.setLocalProperty("spark.job.description", None)
+            except Exception:
+                pass
+
+
+def _trial(cfg: dict, spark, src, frac: float, seed: int):
+    """Run the whole pipeline on a sample, investigating at most 3 segments; return its clock."""
+    c = json.loads(json.dumps(cfg))
+    c.setdefault("investigation", {})["max_segments"] = _min(3, int(c["investigation"].get("max_segments", 15)))
+    sample = src if frac >= 1 else src.sample(fraction=frac, seed=seed)
+    clock = _Clock(spark, quiet=True)
+    try:
+        rows = sample.count()
+        _run(c, spark, None, None, sample, None, True, clock)
+    finally:
+        clock.stop()
+    clock.extra["rows"] = rows
+    return clock
+
+
+def estimate(config, spark: SparkSession | None = None, df: DataFrame | None = None,
+             report_week: str | None = None, say=print) -> dict:
+    """Estimate how long a full run takes, without running it.
+
+    After a warm-up on a few thousand rows, runs the whole pipeline on two samples (about 1.25% and
+    5% of rows, 10k to 400k, investigating at most 3 segments) and times every step. For each Spark step the difference between the two shows the
+    cost per row and the rest is its fixed cost, so each step is estimated as fixed + rows x cost
+    per row. Status and writing grow with the number of segments, which a sample already shows,
+    so they keep the larger sample's time. Investigation is time per flagged segment x segments;
+    the real run fixes it once it knows how many segments are flagged.
+    Returns {"seconds", "rows", "plan", "per_flagged_segment", ...}.
+    """
+    t_all = time.time()
+    cfg = load_config(config)
+    if report_week:
+        cfg["time"]["report_week"] = str(report_week)
+    spark = spark or SparkSession.builder.getOrCreate()
+    checked, problems, _ = check_config({**cfg, "_df_given": df is not None})
+    if problems:
+        raise ValueError(f"Config problems ({len(problems)}), fix these and run again:\n- " + "\n- ".join(problems))
+    src = df if df is not None else read_source(spark, checked)
+    rows = src.count()
+    if rows == 0:
+        raise ValueError("The source has no rows.")
+    target = _min(400_000, _max(40_000, 0.05 * rows))
+    f2 = _min(1.0, target / rows)
+    f1 = f2 / 4
+    say(f"[fraud_monitor] estimating: {rows:,} rows; trial runs on about {int(rows * f1):,} and {int(rows * f2):,} rows")
+    t = time.time()
+    # warm-up on a few thousand rows: the first run in a session pays Spark's start-up and code
+    # generation, which would otherwise make the small trial look slow and hide the cost per row
+    _trial(cfg, spark, src.limit(3000), 1.0, 3)
+    small = _trial(cfg, spark, src, f1, 11)
+    big = _trial(cfg, spark, src, f2, 7)
+    trial = time.time() - t
+    n1, n2 = small.extra["rows"], big.extra["rows"]
+    plan = {}
+    for phase, t2 in big.actual.items():
+        if phase == "investigate":
+            continue
+        t1 = small.actual.get(phase, t2)
+        if phase in ("check", "status", "write") or n2 <= n1:
+            plan[phase] = t2
+            continue
+        per_row = _max(0.0, (t2 - t1) / (n2 - n1))
+        fixed = _max(0.0, t2 - per_row * n2)
+        plan[phase] = fixed + per_row * rows
+    # investigation: time per segment from the larger trial, scaled like the metric steps
+    inv_n = _max(big.extra.get("investigated", 0), 0)
+    m = [p for p in plan if p.startswith("metrics:")]
+    if inv_n:
+        per_seg = big.actual.get("investigate", 0) / inv_n
+    else:
+        iv = checked.get("investigation", {})
+        passes = len(iv.get("drill_columns", []) or []) + len(iv.get("cluster_columns", []) or []) + 1
+        per_seg = passes * (_sum(plan[p] for p in m) / _max(len(m), 1)) * 0.3
+    # more rows give more statistical power, so the full data flags more segments than a sample
+    seen = big.extra.get("flagged_all", 0)
+    expect_flag = _min(int(checked.get("investigation", {}).get("max_segments", 15)),
+                       _max(1, int(_round(seen * math.sqrt(rows / _max(n2, 1))))))
+    plan["investigate"] = per_seg * expect_flag
+    secs = _sum(plan.values())
+    say(f"[fraud_monitor] estimated total: about {_fmt_secs(secs)} (estimating took {_fmt_secs(trial)}; "
+        f"assumes {expect_flag} flagged segments, refined once the real run has its status)")
+    return {"seconds": secs, "rows": rows, "trial_rows": [n1, n2], "trial_seconds": trial,
+            "estimate_seconds_taken": time.time() - t_all, "plan": plan, "per_flagged_segment": per_seg,
+            "trial_segment_weeks": big.extra.get("segment_weeks"), "assumed_flagged": expect_flag}
+
+
 def run(config, spark: SparkSession | None = None, out_path: str | None = None,
         history_path: str | None = None, df: DataFrame | None = None, sample_path: str | None = None,
-        report_week: str | None = None) -> dict:
+        report_week: str | None = None, estimate_first: bool = True, estimate_only: bool = False) -> dict:
     """Run the full weekly pipeline and return (and optionally write) the results.
+
+    estimate_first: before the real work, time a trial run on a sample and print the expected
+    total; every step then prints how long is left. estimate_only: do just that and return the
+    estimate (see estimate()) without running.
 
     report_week: any date inside a past week to look back at that week as if it were
     this week, judged against the baseline weeks just before it. In that review mode
     the incident history is read but never overwritten, so the weekly run is not disturbed.
     """
-    t0 = time.time()
-
-    def step(msg):
-        print(f"[fraud_monitor {time.time() - t0:7.1f}s] {msg}", flush=True)
-
     cfg = load_config(config)
     review = bool(report_week)
     if report_week:
@@ -1464,7 +1635,16 @@ def run(config, spark: SparkSession | None = None, out_path: str | None = None,
     for k in arrow_keys:
         spark.conf.set(k, "true")
     try:
-        return _run(cfg, spark, out_path, history_path, df, sample_path, review, step)
+        est = None
+        if estimate_first or estimate_only:
+            est = estimate(cfg, spark, df=df)
+            if estimate_only:
+                return est
+        clock = _Clock(spark, plan=dict(est["plan"]) if est else None, replan=_replanner(est) if est else None)
+        try:
+            return _run(cfg, spark, out_path, history_path, df, sample_path, review, clock)
+        finally:
+            clock.stop()
     finally:
         for k, v in arrow_before.items():
             if v is None:
@@ -1473,22 +1653,36 @@ def run(config, spark: SparkSession | None = None, out_path: str | None = None,
                 spark.conf.set(k, v)
 
 
-def _run(cfg, spark, out_path, history_path, df, sample_path, review, step) -> dict:
-    step("checking config")
+def _replanner(est: dict):
+    """Once the real run knows its segment-weeks and how many segments are flagged, fix the
+    estimates of the steps that depend on them (status and investigation)."""
+    def replan(clock):
+        if clock.plan is None:
+            return
+        sw, sw_trial = clock.extra.get("segment_weeks"), est.get("trial_segment_weeks")
+        if sw and sw_trial and "status" not in clock.actual and "status" in clock.plan:
+            clock.plan["status"] = est["plan"]["status"] * sw / sw_trial
+        if "flagged" in clock.extra and "investigate" not in clock.actual and est.get("per_flagged_segment") is not None:
+            clock.plan["investigate"] = est["per_flagged_segment"] * clock.extra["flagged"]
+    return replan
+
+
+def _run(cfg, spark, out_path, history_path, df, sample_path, review, clock) -> dict:
+    clock.start("check")
     cfg, problems, notes = check_config({**cfg, "_df_given": df is not None})
     cfg.pop("_df_given", None)
-    for n in notes:
-        step("skipped: " + n)
     if problems:
         raise ValueError(f"Config problems ({len(problems)}), fix these and run again:\n- " + "\n- ".join(problems))
-    step("loading data")
+    clock.done()
+    for n in notes:
+        clock.say("skipped: " + n)
+    clock.start("prepare")
     raw = load_data(spark, cfg, df)  # stops if a column in use is missing; reads only the columns in use
-    step(f"preparing: {len(raw.columns)} columns used")
     data, trig_names, lever_info = prepare(raw, cfg)
     data.cache()
     max_date = data.agg(F.max("__date")).collect()[0][0]
     metrics = all_metrics(cfg, trig_names, lever_info)
-    step(f"data through {max_date}; {len(trig_names)} triggers, {len(metrics)} metrics")
+    clock.done(f"prepared: {len(raw.columns)} columns, data through {max_date}; {len(trig_names)} triggers, {len(metrics)} metrics")
 
     longs, wide_by_dim = [], {}
     for dim in cfg["dimensions"]:
@@ -1496,11 +1690,17 @@ def _run(cfg, spark, out_path, history_path, df, sample_path, review, step) -> d
         if dim.get("drop_nulls", True):
             for c in dim.get("columns", []):
                 dsrc = dsrc.where(F.col(c).isNotNull())
+        clock.start("metrics:" + dim["name"])
         pdf = compute_metrics(dsrc, metrics, dim.get("columns", []))
-        step(f"metrics by {dim['name']}: {len(pdf):,} segment-weeks")
         apply_maturity(pdf, metrics, max_date)
         wide_by_dim[dim["name"]] = pdf
         longs.append(to_long(pdf, dim, metrics))
+        clock.extra["segment_weeks"] = clock.extra.get("segment_weeks", 0) + len(pdf)
+        last = dim is cfg["dimensions"][-1]
+        clock.done(f"metrics by {dim['name']}: {len(pdf):,} segment-weeks" if not last else None)
+        if last:
+            clock.say(f"metrics by {dim['name']}: {len(pdf):,} segment-weeks")
+    clock.start("status")
     long = pd.concat(longs, ignore_index=True)
     first_dim = cfg["dimensions"][0]["name"]
     report_week = pick_report_week(wide_by_dim[first_dim], cfg, max_date)
@@ -1508,19 +1708,27 @@ def _run(cfg, spark, out_path, history_path, df, sample_path, review, step) -> d
 
     ev = evaluate(long, metrics, cfg, report_week)
     seg_stat = segment_status(ev)
-    step(f"status for week {report_week:%Y-%m-%d}: " + ", ".join(f"{k} {v}" for k, v in seg_stat["status"].value_counts().items()))
+    _iv = cfg.get("investigation", {})
+    clock.extra["flagged_all"] = int(seg_stat["status"].isin(_iv.get("statuses", ["red"])).sum())
+    clock.extra["flagged"] = _min(int(_iv.get("max_segments", 15)),
+                                  int(seg_stat["status"].isin(_iv.get("statuses", ["red"])).sum()))
+    clock.done(f"status for week {report_week:%Y-%m-%d}: " + ", ".join(f"{k} {v}" for k, v in seg_stat["status"].value_counts().items()))
 
+    clock.start("strategy")
     s = cfg.get("strategy", {})
     sdim_name = s.get("dimension") or first_dim
     sdim = next((d for d in cfg["dimensions"] if d["name"] == sdim_name), cfg["dimensions"][0])
     psi = psi_table(data, cfg, report_week, sdim.get("columns", []))
     clog = change_log(long, cfg, report_week, sdim["name"])
-    step(f"underwriting changes: {len(clog)} steps logged")
+    clock.done(f"underwriting changes: {len(clog)} steps logged")
 
+    clock.start("investigate")
     findings = investigate(data, cfg, metrics, ev, seg_stat, report_week, trig_names)
     classify(findings, ev, psi, clog, cfg, report_week)
-    step(f"investigated {len(findings)} flagged segments")
+    clock.extra["investigated"] = len(findings)
+    clock.done(f"investigated {len(findings)} flagged segments")
 
+    clock.start("actions")
     history = None
     if history_path:
         try:
@@ -1530,10 +1738,11 @@ def _run(cfg, spark, out_path, history_path, df, sample_path, review, step) -> d
             history = None
     incidents, new_history = build_incidents(findings, ev, cfg, report_week, history)
     actions = evaluate_actions(data, cfg, metrics, report_week)
-    step(f"{len(incidents)} incidents; {len(actions)} action types followed up")
-
     if sample_path:
         write_sample(data, cfg, findings, report_week, sample_path)
+    clock.done(f"{len(incidents)} incidents; {len(actions)} action types followed up")
+
+    clock.start("write")
 
     nb = int(cfg["time"].get("baseline_weeks", 4))
     trend_dims = cfg.get("report", {}).get("trend_dimensions") or [first_dim]
@@ -1585,7 +1794,8 @@ def _run(cfg, spark, out_path, history_path, df, sample_path, review, step) -> d
         with open(history_path, "w", encoding="utf-8") as fh:
             json.dump(new_history, fh, ensure_ascii=False, indent=1)
     data.unpersist()
-    step("done" + (f": {out_path}" if out_path else ""))
+    clock.done()
+    clock.say("done" + (f": {out_path}" if out_path else ""))
     return results
 
 
@@ -1596,6 +1806,12 @@ if __name__ == "__main__":
     ap.add_argument("results")
     ap.add_argument("history", nargs="?", default=None)
     ap.add_argument("--week", default=None, help="any date in a past week to review that week")
+    ap.add_argument("--no-estimate", action="store_true", help="skip the trial run that estimates the time")
+    ap.add_argument("--estimate-only", action="store_true", help="only estimate how long a run takes")
     args = ap.parse_args()
-    run(args.config, out_path=args.results, history_path=args.history, report_week=args.week)
+    r = run(args.config, out_path=args.results, history_path=args.history, report_week=args.week,
+            estimate_first=not args.no_estimate, estimate_only=args.estimate_only)
+    if args.estimate_only:
+        print(f"Estimated run time: {_fmt_secs(r['seconds'])}")
+        sys.exit(0)
     print("Done:", args.results)

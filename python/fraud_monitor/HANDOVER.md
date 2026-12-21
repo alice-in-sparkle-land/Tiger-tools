@@ -27,6 +27,13 @@ The requirements doc (purpose, each step's inputs, what it does and produces, co
 
 ## Change log
 
+### 2026-12-21: how long a run will take
+
+- **Asked:** "When it runs, I want you try to run something to estimate how long it takes for all, got me?" Agreed plan: a trial before the real work prints an estimate, each step prints how long is left, and an estimate-only option. → "Yup".
+- **Built:** `estimate()` (also `run(..., estimate_only=True)`, `--estimate-only`): a warm-up on 3,000 rows, then the whole pipeline on two samples (about 1.25% and 5%, 10k to 400k rows, at most 3 investigated segments). Each Spark step = fixed cost + rows x cost per row, from the difference between the two trials; status and writing keep the larger trial's time (they grow with segments, which a sample already shows); investigation = time per segment x expected flagged segments (trial count x sqrt(rows ratio), capped at max_segments). `_Clock` times every step, counts its Spark jobs, and prints "about X left", correcting each remaining step only by finished steps of the same kind; once status is known, investigation is re-estimated from the real flagged count. `estimate_first=False` / `--no-estimate` skips the trials.
+- **Tried and dropped:** one 5% trial with a per-job overhead from `spark.range(1).count()` said 5 min for a 76 s run (real Spark jobs cost ~0.3 s each, so the fixed cost was scaled up 20x). Correcting all remaining steps by the overall over/under ratio doubled the countdown after a slow load.
+- **Measured (2.1M rows, 2 local cores):** estimate 1m13s vs actual 1m18s; after loading "1m09s left" vs 57 s; after status "39s left" vs 33 s. Estimating took 49 s here; it is roughly fixed, so a smaller share on bigger data.
+
 ### 2026-12-21: Copy for sharing
 
 - **Asked:** "I want to output the current declare column, not the raw column name, so I can send to you for further step." On values (filter values, ignore lists, trigger names): "Make it simple, no raw info."
