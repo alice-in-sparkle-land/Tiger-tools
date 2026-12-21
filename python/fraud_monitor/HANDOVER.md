@@ -27,6 +27,12 @@ The requirements doc (purpose, each step's inputs, what it does and produces, co
 
 ## Change log
 
+### 2026-12-21: Copy for sharing
+
+- **Asked:** "I want to output the current declare column, not the raw column name, so I can send to you for further step." On values (filter values, ignore lists, trigger names): "Make it simple, no raw info."
+- **Built:** a "Copy for sharing" button in section 14 (clipboard, with a visible text box as fallback). It copies `{must_fix, switched_off_or_skipped, not_declared, config}` from the cleaned config with every real column name as `"declared"`, the table and title emptied, trigger flag names as `trigger 1…`, and every data value (condition values, ignore values, bucket cut points and labels, lever edge values) as `value 1…`, the same placeholder for the same value. Fixed names, metric ids, labels and rules are kept. Download JSON is unchanged and stays the file the engine reads.
+- **Checked:** with real names and values planted (table name, title, filter values, a dummy phone, trigger flag columns), none appear in the copy in either trigger format; no sideways scroll at 360px. Also fixed a pre-existing overflow at 360px in the flags-format trigger table.
+
 ### 2026-12-20 (later): the config follows the declared columns
 
 - **Asked:** "So you mean I have to enter device ID?" / "if I didn't declare shared device, do I have to manually delete them on the configure page?" / "I was expecting that the config file have to be coherent with what I declare, and manually delete it doesn't make sense." / "I would like to have a sign to know which column is mandatory. For example, a star." / "for the filters, I hope that it will use only columns declared." / "I have to declare all of the thing from 1 to 12 ... why they will have chance to mismatch" → "Yes, please."

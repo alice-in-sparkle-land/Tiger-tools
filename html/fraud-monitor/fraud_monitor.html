@@ -405,7 +405,7 @@ function drawTriggers(s) {
         tb.append(h("tr", {}, h("td", {}, name), h("td", {}, r), h("td", {}, h("button", { class: "btn small link danger", onclick: () => { delete t.flags[name]; save(); draw(); } }, "remove"))));
       }
       const n = h("input", { placeholder: "trigger name" });
-      box.append(h("table", { style: "margin-top:10px" }, h("thead", {}, h("tr", {}, h("th", {}, "Trigger name"), h("th", {}, "Real flag column"), h("th", {}))), tb),
+      box.append(h("div", { class: "scroll", style: "margin-top:10px" }, h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Trigger name"), h("th", {}, "Real flag column"), h("th", {}))), tb)),
         h("div", { class: "row", style: "margin-top:6px" }, n, h("button", { class: "btn small", onclick: () => { if (n.value.trim()) { t.flags[n.value.trim()] = ""; save(); draw(); } } }, "+ add trigger")));
     }
   };
@@ -744,6 +744,48 @@ function validate() {
   return { errs, notes, warns };
 }
 
+// A copy to send to someone else (or to Claude): fixed names and rules only. Real column names,
+// the table, and every data value (filter values, ignore lists, cut points, trigger names) are replaced.
+function shareableText() {
+  const { clean, errs, notes } = resolveConfig(cfg);
+  const c = clone(clean);
+  const vals = new Map(), trigs = new Map();
+  const ph = (v) => { const k = JSON.stringify(v); if (!vals.has(k)) vals.set(k, `value ${vals.size + 1}`); return vals.get(k); };
+  const walk = (o) => {
+    if (Array.isArray(o)) { o.forEach(walk); return; }
+    if (!o || typeof o !== "object") return;
+    if ("op" in o && "column" in o) {
+      if (Array.isArray(o.values)) o.values = o.values.map(ph); else if ("values" in o && o.values !== "" && o.values != null) o.values = ph(o.values);
+      if ("value" in o) o.value = ph(o.value);
+    }
+    Object.values(o).forEach(walk);
+  };
+  walk(c);
+  for (const k of Object.keys(c.columns)) c.columns[k] = "declared";
+  c.source = { table: "", format: c.source.format };
+  c.title = "";
+  if (c.triggers.flags) c.triggers.flags = Object.fromEntries(Object.keys(c.triggers.flags).map((n, i) => (trigs.set(n, `trigger ${i + 1}`), [`trigger ${i + 1}`, "declared"])));
+  for (const d of c.derived) {
+    if (d.ignore_values) d.ignore_values = d.ignore_values.map(ph);
+    if (d.edges) d.edges = d.edges.map(ph);
+    if (d.labels) d.labels = d.labels.map(ph);
+  }
+  for (const lv of c.strategy.levers || []) if (lv.edge_value !== undefined && lv.edge_value !== "") lv.edge_value = ph(lv.edge_value);
+  const notDeclared = Object.entries(cfg.columns).filter(([, r]) => !r).map(([a]) => a);
+  return JSON.stringify({
+    shared: "Fraud monitor config. Real column names, table and data values removed.",
+    must_fix: errs, switched_off_or_skipped: notes, not_declared: notDeclared, config: c,
+  }, null, 1);
+}
+
+function copyForSharing(area, msg) {
+  area.value = shareableText();
+  area.parentElement.open = true;
+  const done = (ok) => { msg.textContent = ok ? "Copied. Paste it into the chat." : "Select the text below and copy it."; };
+  if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(area.value).then(() => done(true), () => { area.select(); done(document.execCommand && document.execCommand("copy")); });
+  else { area.select(); done(document.execCommand && document.execCommand("copy")); }
+}
+
 function exportConfig() {
   const { errs } = validate();
   if (errs.length && !confirm(`${errs.length} problem(s) will stop the run (see section 14). Download anyway?`)) return;
@@ -754,6 +796,8 @@ function exportConfig() {
 function drawExport(s) {
   const out = h("div", {});
   const pre = h("textarea", { rows: 16, readonly: true, "aria-label": "Current config as JSON" });
+  const shareMsg = h("span", { class: "sub" });
+  const shareArea = h("textarea", { rows: 12, readonly: true, "aria-label": "Config for sharing" });
   exportRefresh = () => {
     const { errs, notes, warns } = validate();
     out.replaceChildren();
@@ -769,8 +813,10 @@ function drawExport(s) {
   s.append(h("p", { class: "help" }, "The JSON below is what Download JSON writes: only the parts your declared columns support. It follows every change you make. Download it, then run it in Python with your Spark session:"),
     h("pre", {}, h("code", {}, `import fraud_engine as fe\nresults = fe.run("fraud_config.json", spark,\n                 out_path="fraud_results.json",\n                 history_path="incident_history.json")`)),
     h("p", { class: "help" }, "Then open fraud_results.json in the Report tab. If your browser saves it as fraud_config (1).json, rename it or give the engine that name, or it will read the old file."),
-    h("div", { class: "row" }, h("button", { class: "btn primary", onclick: exportConfig }, "Download JSON")), out,
-    h("div", { class: "sub", style: "margin-top:10px" }, "Current config (fraud_config.json):"), pre);
+    h("div", { class: "row" }, h("button", { class: "btn primary", onclick: exportConfig }, "Download JSON"),
+      h("button", { class: "btn", title: "Fixed names and rules only, no real column names or data values", onclick: () => copyForSharing(shareArea, shareMsg) }, "Copy for sharing"), shareMsg), out,
+    h("div", { class: "sub", style: "margin-top:10px" }, "Current config (fraud_config.json):"), pre,
+    h("details", { style: "margin-top:10px" }, h("summary", {}, "Shared copy: no real column names, table or data values"), shareArea));
 }
 
 // ======================================================================
