@@ -502,7 +502,7 @@
   "statuses": [
    "red"
   ],
-  "max_segments": 15,
+  "max_segments": 5,
   "drill_columns": [
    "CHANNEL",
    "REGION",
@@ -510,7 +510,7 @@
    "SHOP_ID",
    "EMPLOYEE_ID"
   ],
-  "top_n": 5,
+  "top_n": 3,
   "cluster_columns": [
    "PHONE",
    "DEVICE_ID"

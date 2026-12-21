@@ -27,6 +27,13 @@ The requirements doc (purpose, each step's inputs, what it does and produces, co
 
 ## Change log
 
+### 2026-12-21: report tabs, short incident cards, lighter investigation
+
+- **Asked:** "make [the investigation] as short as possible cuz I don't find it useful much" → both shorter in the report and faster to run ("1 for both"). "Can I have horizontal tabs rather than scrolling down?" → the Report tab.
+- **Built:** report tab bar (one section at a time, remembered, all sections when printing; "smaller incidents are in the Appendix" links to that tab). Incident card down to six lines: cause, size, two moves, where, next step, "Details" for the rest. "Where" names the most specific drill column whose top value holds at least 30% of the increase, with the broadest one beside it; one-value columns (the only channel of a product) are skipped. Default `max_segments` 15 → 5 and `top_n` 5 → 3 (engine, page, example).
+- **Found while testing:** with 5 slots, cash loans (red) dropped out of the incidents: segments were ordered by % move, so small shops with big swings took every slot. Now broad levels go first, then the biggest moves.
+- **Checked:** example card reads "Where: mostly EMPLOYEE_ID E0170 (44% of the increase), in REGION North (80%)" (E0170 is the planted ring's employee at S017); tabs work at 360px with no sideways scroll; both tests pass. On 2.1M rows investigation went from about 30 s to 20 s (whole run 78 s to 71 s): the segments it now always covers are whole products, which are larger.
+
 ### 2026-12-21: trend charts start at 0
 
 - **Asked:** "Y axis starts at 0."

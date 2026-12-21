@@ -1100,7 +1100,7 @@ def investigate(df: DataFrame, cfg: dict, metrics: list[dict], ev: pd.DataFrame,
                 report_week, trig_names: list[str]) -> list[dict]:
     inv = cfg.get("investigation", {})
     statuses = inv.get("statuses", ["red"])
-    max_seg = int(inv.get("max_segments", 15))
+    max_seg = int(inv.get("max_segments", 5))
     drill_cols = inv.get("drill_columns", []) or []
     top_n = int(inv.get("top_n", 5))
     nb = int(cfg["time"].get("baseline_weeks", 4))
@@ -1116,7 +1116,11 @@ def investigate(df: DataFrame, cfg: dict, metrics: list[dict], ev: pd.DataFrame,
         e = ev[(ev["dimension"] == r["dimension"]) & (ev["segment"] == r["segment"]) & (ev["metric"].isin(r["drivers"]))]
         return float(e["change_pct"].replace([float("inf")], 10).abs().max() or 0)
     flagged["severity"] = flagged.apply(sev, axis=1)
-    flagged = flagged.sort_values(["rank", "severity"], ascending=False).head(max_seg)
+    # broad levels first (a red product is always investigated), then the biggest moves; small
+    # segments with huge % swings would otherwise take every slot
+    order = {d["name"]: i for i, d in enumerate(cfg["dimensions"])}
+    flagged["level"] = flagged["dimension"].map(order).fillna(len(order))
+    flagged = flagged.sort_values(["rank", "level", "severity"], ascending=[False, True, False]).head(max_seg)
     window = df.where((F.col("WEEK") >= F.lit(base_start)) & (F.col("WEEK") <= F.lit(rw.date())))
     window.cache()
     hist_cols = inv.get("history_columns", {}) or {}
@@ -1592,7 +1596,7 @@ class _Clock:
 def _trial(cfg: dict, spark, src, frac: float, seed: int):
     """Run the whole pipeline on a sample, investigating at most 3 segments; return its clock."""
     c = json.loads(json.dumps(cfg))
-    c.setdefault("investigation", {})["max_segments"] = _min(3, int(c["investigation"].get("max_segments", 15)))
+    c.setdefault("investigation", {})["max_segments"] = _min(3, int(c["investigation"].get("max_segments", 5)))
     sample = src if frac >= 1 else src.sample(fraction=frac, seed=seed)
     clock = _Clock(spark, quiet=True)
     try:
@@ -1662,7 +1666,7 @@ def estimate(config, spark: SparkSession | None = None, df: DataFrame | None = N
         per_seg = passes * (_sum(plan[p] for p in m) / _max(len(m), 1)) * 0.3
     # more rows give more statistical power, so the full data flags more segments than a sample
     seen = big.extra.get("flagged_all", 0)
-    expect_flag = _min(int(checked.get("investigation", {}).get("max_segments", 15)),
+    expect_flag = _min(int(checked.get("investigation", {}).get("max_segments", 5)),
                        _max(1, int(_round(seen * math.sqrt(rows / _max(n2, 1))))))
     plan["investigate"] = per_seg * expect_flag
     secs = _sum(plan.values())
@@ -1776,7 +1780,7 @@ def _run(cfg, spark, out_path, history_path, df, sample_path, review, clock) -> 
     seg_stat = segment_status(ev)
     _iv = cfg.get("investigation", {})
     clock.extra["flagged_all"] = int(seg_stat["status"].isin(_iv.get("statuses", ["red"])).sum())
-    clock.extra["flagged"] = _min(int(_iv.get("max_segments", 15)),
+    clock.extra["flagged"] = _min(int(_iv.get("max_segments", 5)),
                                   int(seg_stat["status"].isin(_iv.get("statuses", ["red"])).sum()))
     clock.done(f"status for week {report_week:%Y-%m-%d}: " + ", ".join(f"{k} {v}" for k, v in seg_stat["status"].value_counts().items()))
 

@@ -2691,7 +2691,7 @@
    }
   }
  },
- "generated_at": "2026-12-21 08:39",
+ "generated_at": "2026-12-21 09:03",
  "title": "Weekly fraud report (dummy data)",
  "review_mode": false,
  "report_week": "2026-12-07",
@@ -23334,10 +23334,7 @@
    "key": "PRODUCT=CD",
    "segments": [
     "PRODUCT=CD",
-    "PRODUCT=CD | SHOP_ID=S017",
-    "PRODUCT=CD | CHANNEL=Shop",
-    "PRODUCT=CD | REGION=North",
-    "PRODUCT=CD | PRODUCT_MODEL=Other phone"
+    "PRODUCT=CD | CHANNEL=Shop"
    ],
    "status_flag": "red",
    "cause": "Likely fraud attack",
@@ -23455,22 +23452,6 @@
        "delta": 5.25,
        "driver_value": 0.04807692307692308,
        "share_of_increase": 0.12138728323699421
-      },
-      {
-       "value": "D01",
-       "current": 5.0,
-       "baseline_avg": 3.75,
-       "delta": 1.25,
-       "driver_value": 0.03225806451612903,
-       "share_of_increase": 0.028901734104046242
-      },
-      {
-       "value": "D03",
-       "current": 3.0,
-       "baseline_avg": 3.75,
-       "delta": -0.75,
-       "driver_value": 0.01948051948051948,
-       "share_of_increase": 0.0
       }
      ]
     },
@@ -23513,30 +23494,6 @@
         "SHOP_BLOCK_TYPE": null
        },
        "share_of_increase": 0.06914893617021277
-      },
-      {
-       "value": "S021",
-       "current": 3.0,
-       "baseline_avg": 0.75,
-       "delta": 2.25,
-       "driver_value": 0.07692307692307693,
-       "history": {
-        "SHOP_BLOCK_DATE": null,
-        "SHOP_BLOCK_TYPE": null
-       },
-       "share_of_increase": 0.047872340425531915
-      },
-      {
-       "value": "S001",
-       "current": 3.0,
-       "baseline_avg": 1.0,
-       "delta": 2.0,
-       "driver_value": 0.06818181818181818,
-       "history": {
-        "SHOP_BLOCK_DATE": null,
-        "SHOP_BLOCK_TYPE": null
-       },
-       "share_of_increase": 0.0425531914893617
       }
      ]
     },
@@ -23567,30 +23524,6 @@
         "EMP_SANCTION_DATE": null
        },
        "share_of_increase": 0.04564315352697095
-      },
-      {
-       "value": "E0231",
-       "current": 2.0,
-       "baseline_avg": 0.0,
-       "delta": 2.0,
-       "driver_value": 0.14285714285714285,
-       "history": {
-        "EMP_SANCTION": null,
-        "EMP_SANCTION_DATE": null
-       },
-       "share_of_increase": 0.03319502074688797
-      },
-      {
-       "value": "E0250",
-       "current": 2.0,
-       "baseline_avg": 0.0,
-       "delta": 2.0,
-       "driver_value": 0.10526315789473684,
-       "history": {
-        "EMP_SANCTION": null,
-        "EMP_SANCTION_DATE": null
-       },
-       "share_of_increase": 0.03319502074688797
       },
       {
        "value": "E0010",
@@ -23641,18 +23574,6 @@
      "current": 30.0,
      "baseline_avg": 19.5,
      "delta": 10.5
-    },
-    {
-     "trigger": "T02_INCOME_JUMP",
-     "current": 19.0,
-     "baseline_avg": 13.75,
-     "delta": 5.25
-    },
-    {
-     "trigger": "T05_NIGHT_APPLY",
-     "current": 17.0,
-     "baseline_avg": 17.0,
-     "delta": 0.0
     }
    ],
    "exposure": 1832740000.0,
@@ -23660,21 +23581,12 @@
    "growth": 0.04498977505112478,
    "expected_loss": 153215564.82617587,
    "entities": [
-    "EMPLOYEE_ID=E0010",
-    "EMPLOYEE_ID=E0072",
-    "EMPLOYEE_ID=E0170",
-    "EMPLOYEE_ID=E0170",
     "EMPLOYEE_ID=E0170",
     "EMPLOYEE_ID=E0170",
     "EMPLOYEE_ID=E0292",
     "EMPLOYEE_ID=E0292",
-    "EMPLOYEE_ID=E0292",
-    "SHOP_ID=S001",
-    "SHOP_ID=S001",
     "SHOP_ID=S017",
     "SHOP_ID=S017",
-    "SHOP_ID=S017",
-    "SHOP_ID=S025",
     "SHOP_ID=S025",
     "SHOP_ID=S025"
    ],
@@ -23686,8 +23598,6 @@
    "segments": [
     "PRODUCT=CL",
     "PRODUCT=CL | CHANNEL=Online",
-    "PRODUCT=CL | REGION=North",
-    "PRODUCT=CL | REGION=South",
     "PRODUCT=CL | CHANNEL=Branch"
    ],
    "status_flag": "red",
@@ -23789,22 +23699,6 @@
        "delta": 40.25,
        "driver_value": 0.7777777777777778,
        "share_of_increase": 0.17988826815642459
-      },
-      {
-       "value": "D05",
-       "current": 150.0,
-       "baseline_avg": 119.75,
-       "delta": 30.25,
-       "driver_value": 0.7772020725388601,
-       "share_of_increase": 0.13519553072625698
-      },
-      {
-       "value": "D04",
-       "current": 141.0,
-       "baseline_avg": 113.0,
-       "delta": 28.0,
-       "driver_value": 0.7621621621621621,
-       "share_of_increase": 0.12513966480446928
       }
      ]
     }
@@ -23843,18 +23737,6 @@
      "current": 0.0,
      "baseline_avg": 0.0,
      "delta": 0.0
-    },
-    {
-     "trigger": "T05_NIGHT_APPLY",
-     "current": 9.0,
-     "baseline_avg": 9.0,
-     "delta": 0.0
-    },
-    {
-     "trigger": "T07_FAST_PAYOUT",
-     "current": 0.0,
-     "baseline_avg": 0.0,
-     "delta": 0.0
     }
    ],
    "exposure": 757980000.0,
@@ -23864,645 +23746,9 @@
    "entities": [],
    "status": "ongoing",
    "first_seen": "2026-12-07"
-  },
-  {
-   "key": "PRODUCT=CD | PRODUCT_MODEL=Laptop",
-   "segments": [
-    "PRODUCT=CD | PRODUCT_MODEL=Laptop"
-   ],
-   "status_flag": "red",
-   "cause": "Unclear",
-   "evidence": {
-    "strategy": [],
-    "fraud": [],
-    "terms_moved": []
-   },
-   "moves": [
-    {
-     "metric": "fpd0_rate",
-     "label": "FPD0 rate",
-     "value": 0.05188679245283019,
-     "baseline": 0.018594565174753854,
-     "change_pct": 1.7904278462654097
-    }
-   ],
-   "drill": [
-    {
-     "column": "CHANNEL",
-     "attributed_metric": "fpd0_n",
-     "top": [
-      {
-       "value": "Shop",
-       "current": 11.0,
-       "baseline_avg": 3.75,
-       "delta": 7.25,
-       "driver_value": 0.05188679245283019,
-       "share_of_increase": 1.0
-      }
-     ]
-    },
-    {
-     "column": "REGION",
-     "attributed_metric": "fpd0_n",
-     "top": [
-      {
-       "value": "South",
-       "current": 4.0,
-       "baseline_avg": 0.75,
-       "delta": 3.25,
-       "driver_value": 0.05333333333333334,
-       "share_of_increase": 0.4482758620689655
-      },
-      {
-       "value": "North",
-       "current": 4.0,
-       "baseline_avg": 1.75,
-       "delta": 2.25,
-       "driver_value": 0.07142857142857142,
-       "share_of_increase": 0.3103448275862069
-      },
-      {
-       "value": "Central",
-       "current": 3.0,
-       "baseline_avg": 1.25,
-       "delta": 1.75,
-       "driver_value": 0.037037037037037035,
-       "share_of_increase": 0.2413793103448276
-      }
-     ]
-    },
-    {
-     "column": "DISTRICT",
-     "attributed_metric": "fpd0_n",
-     "top": [
-      {
-       "value": "D06",
-       "current": 3.0,
-       "baseline_avg": 0.25,
-       "delta": 2.75,
-       "driver_value": 0.061224489795918366,
-       "share_of_increase": 0.3548387096774194
-      },
-      {
-       "value": "D05",
-       "current": 3.0,
-       "baseline_avg": 0.75,
-       "delta": 2.25,
-       "driver_value": 0.061224489795918366,
-       "share_of_increase": 0.2903225806451613
-      },
-      {
-       "value": "D04",
-       "current": 3.0,
-       "baseline_avg": 1.25,
-       "delta": 1.75,
-       "driver_value": 0.10344827586206896,
-       "share_of_increase": 0.22580645161290322
-      },
-      {
-       "value": "D03",
-       "current": 1.0,
-       "baseline_avg": 0.5,
-       "delta": 0.5,
-       "driver_value": 0.038461538461538464,
-       "share_of_increase": 0.06451612903225806
-      },
-      {
-       "value": "D01",
-       "current": 1.0,
-       "baseline_avg": 0.5,
-       "delta": 0.5,
-       "driver_value": 0.037037037037037035,
-       "share_of_increase": 0.06451612903225806
-      }
-     ]
-    },
-    {
-     "column": "SHOP_ID",
-     "attributed_metric": "fpd0_n",
-     "top": [
-      {
-       "value": "S016",
-       "current": 2.0,
-       "baseline_avg": 0.5,
-       "delta": 1.5,
-       "driver_value": 0.2,
-       "history": {
-        "SHOP_BLOCK_DATE": null,
-        "SHOP_BLOCK_TYPE": null
-       },
-       "share_of_increase": 0.16216216216216217
-      },
-      {
-       "value": "S002",
-       "current": 1.0,
-       "baseline_avg": 0.0,
-       "delta": 1.0,
-       "driver_value": 0.1,
-       "history": {
-        "SHOP_BLOCK_DATE": null,
-        "SHOP_BLOCK_TYPE": null
-       },
-       "share_of_increase": 0.10810810810810811
-      },
-      {
-       "value": "S023",
-       "current": 1.0,
-       "baseline_avg": 0.0,
-       "delta": 1.0,
-       "driver_value": 0.09090909090909091,
-       "history": {
-        "SHOP_BLOCK_DATE": null,
-        "SHOP_BLOCK_TYPE": null
-       },
-       "share_of_increase": 0.10810810810810811
-      },
-      {
-       "value": "S021",
-       "current": 1.0,
-       "baseline_avg": 0.0,
-       "delta": 1.0,
-       "driver_value": 0.125,
-       "history": {
-        "SHOP_BLOCK_DATE": null,
-        "SHOP_BLOCK_TYPE": null
-       },
-       "share_of_increase": 0.10810810810810811
-      },
-      {
-       "value": "S030",
-       "current": 1.0,
-       "baseline_avg": 0.0,
-       "delta": 1.0,
-       "driver_value": 0.1,
-       "history": {
-        "SHOP_BLOCK_DATE": null,
-        "SHOP_BLOCK_TYPE": null
-       },
-       "share_of_increase": 0.10810810810810811
-      }
-     ]
-    },
-    {
-     "column": "EMPLOYEE_ID",
-     "attributed_metric": "fpd0_n",
-     "top": [
-      {
-       "value": "E0271",
-       "current": 1.0,
-       "baseline_avg": 0.0,
-       "delta": 1.0,
-       "driver_value": 0.16666666666666666,
-       "history": {
-        "EMP_SANCTION": null,
-        "EMP_SANCTION_DATE": null
-       },
-       "share_of_increase": 0.096
-      },
-      {
-       "value": "E0141",
-       "current": 1.0,
-       "baseline_avg": 0.0,
-       "delta": 1.0,
-       "driver_value": 0.5,
-       "history": {
-        "EMP_SANCTION": null,
-        "EMP_SANCTION_DATE": null
-       },
-       "share_of_increase": 0.096
-      },
-      {
-       "value": "E0232",
-       "current": 1.0,
-       "baseline_avg": 0.0,
-       "delta": 1.0,
-       "driver_value": 0.25,
-       "history": {
-        "EMP_SANCTION": null,
-        "EMP_SANCTION_DATE": null
-       },
-       "share_of_increase": 0.096
-      },
-      {
-       "value": "E0160",
-       "current": 1.0,
-       "baseline_avg": 0.0,
-       "delta": 1.0,
-       "driver_value": 0.3333333333333333,
-       "history": {
-        "EMP_SANCTION": null,
-        "EMP_SANCTION_DATE": null
-       },
-       "share_of_increase": 0.096
-      },
-      {
-       "value": "E0210",
-       "current": 1.0,
-       "baseline_avg": 0.0,
-       "delta": 1.0,
-       "driver_value": 0.2,
-       "history": {
-        "EMP_SANCTION": null,
-        "EMP_SANCTION_DATE": null
-       },
-       "share_of_increase": 0.096
-      }
-     ]
-    }
-   ],
-   "clusters": [
-    {
-     "clusters": 0.0,
-     "applications": 0.0,
-     "largest": null,
-     "fraud_signal_rate": null,
-     "column": "PHONE"
-    },
-    {
-     "clusters": 0.0,
-     "applications": 0.0,
-     "largest": null,
-     "fraud_signal_rate": null,
-     "column": "DEVICE_ID"
-    }
-   ],
-   "triggers": [
-    {
-     "trigger": "T05_NIGHT_APPLY",
-     "current": 4.0,
-     "baseline_avg": 3.0,
-     "delta": 1.0
-    },
-    {
-     "trigger": "T03_SHARED_PHONE",
-     "current": 0.0,
-     "baseline_avg": 0.0,
-     "delta": 0.0
-    },
-    {
-     "trigger": "T07_FAST_PAYOUT",
-     "current": 0.0,
-     "baseline_avg": 0.0,
-     "delta": 0.0
-    },
-    {
-     "trigger": "T02_INCOME_JUMP",
-     "current": 3.0,
-     "baseline_avg": 3.25,
-     "delta": -0.25
-    },
-    {
-     "trigger": "T01_ADDRESS_MISMATCH",
-     "current": 3.0,
-     "baseline_avg": 3.5,
-     "delta": -0.5
-    }
-   ],
-   "exposure": 130250000.0,
-   "likelihood": 0.05188679245283019,
-   "growth": 0.06666666666666665,
-   "expected_loss": 7208805.031446542,
-   "entities": [
-    "EMPLOYEE_ID=E0141",
-    "EMPLOYEE_ID=E0271",
-    "SHOP_ID=S002",
-    "SHOP_ID=S016"
-   ],
-   "status": "ongoing",
-   "first_seen": "2026-12-07"
-  },
-  {
-   "key": "PRODUCT=CL | REGION=Central",
-   "segments": [
-    "PRODUCT=CL | REGION=Central"
-   ],
-   "status_flag": "red",
-   "cause": "Likely underwriting change",
-   "evidence": {
-    "strategy": [
-     "PSI approved 0.23 (moderate) on PRODUCT=CL",
-     "approval_rate stepped +35% in week of 2026-11-30 on PRODUCT=CL"
-    ],
-    "fraud": [],
-    "terms_moved": []
-   },
-   "moves": [
-    {
-     "metric": "approval_rate",
-     "label": "Approval rate",
-     "value": 0.7420212765957447,
-     "baseline": 0.577389432706777,
-     "change_pct": 0.28513137678530176
-    }
-   ],
-   "drill": [
-    {
-     "column": "CHANNEL",
-     "attributed_metric": "approved",
-     "top": [
-      {
-       "value": "Online",
-       "current": 163.0,
-       "baseline_avg": 137.75,
-       "delta": 25.25,
-       "driver_value": 0.7652582159624414,
-       "share_of_increase": 0.5642458100558659
-      },
-      {
-       "value": "Branch",
-       "current": 116.0,
-       "baseline_avg": 96.5,
-       "delta": 19.5,
-       "driver_value": 0.7116564417177914,
-       "share_of_increase": 0.43575418994413406
-      }
-     ]
-    },
-    {
-     "column": "DISTRICT",
-     "attributed_metric": "approved",
-     "top": [
-      {
-       "value": "D05",
-       "current": 150.0,
-       "baseline_avg": 119.75,
-       "delta": 30.25,
-       "driver_value": 0.7772020725388601,
-       "share_of_increase": 0.6759776536312849
-      },
-      {
-       "value": "D02",
-       "current": 129.0,
-       "baseline_avg": 114.5,
-       "delta": 14.5,
-       "driver_value": 0.7049180327868853,
-       "share_of_increase": 0.3240223463687151
-      }
-     ]
-    }
-   ],
-   "clusters": [
-    {
-     "clusters": 0.0,
-     "applications": 0.0,
-     "largest": null,
-     "fraud_signal_rate": null,
-     "column": "PHONE"
-    },
-    {
-     "clusters": 0.0,
-     "applications": 0.0,
-     "largest": null,
-     "fraud_signal_rate": null,
-     "column": "DEVICE_ID"
-    }
-   ],
-   "triggers": [
-    {
-     "trigger": "T02_INCOME_JUMP",
-     "current": 4.0,
-     "baseline_avg": 2.75,
-     "delta": 1.25
-    },
-    {
-     "trigger": "T01_ADDRESS_MISMATCH",
-     "current": 3.0,
-     "baseline_avg": 2.75,
-     "delta": 0.25
-    },
-    {
-     "trigger": "T03_SHARED_PHONE",
-     "current": 0.0,
-     "baseline_avg": 0.0,
-     "delta": 0.0
-    },
-    {
-     "trigger": "T07_FAST_PAYOUT",
-     "current": 0.0,
-     "baseline_avg": 0.0,
-     "delta": 0.0
-    },
-    {
-     "trigger": "T05_NIGHT_APPLY",
-     "current": 1.0,
-     "baseline_avg": 3.0,
-     "delta": -2.0
-    }
-   ],
-   "exposure": 161070000.0,
-   "likelihood": 0.035842293906810034,
-   "growth": -0.07503075030750306,
-   "expected_loss": 5773118.279569892,
-   "entities": [],
-   "status": "ongoing",
-   "first_seen": "2026-12-07"
   }
  ],
  "findings": [
-  {
-   "dimension": "Product x Shop",
-   "segment": "PRODUCT=CD | SHOP_ID=S017",
-   "status": "red",
-   "drivers": [
-    "fpd0_rate",
-    "trigger_rate",
-    "fraud_signal_rate",
-    "shared_phone_rate",
-    "shared_device_rate",
-    "apps_per_phone"
-   ],
-   "moves": [
-    {
-     "metric": "fpd0_rate",
-     "label": "FPD0 rate",
-     "value": 0.4177215189873418,
-     "baseline": 0.08846552144249512,
-     "change_pct": 3.72185674346442
-    },
-    {
-     "metric": "trigger_rate",
-     "label": "Trigger hit rate",
-     "value": 0.6455696202531646,
-     "baseline": 0.14459325396825395,
-     "change_pct": 3.4647284886119376
-    },
-    {
-     "metric": "fraud_signal_rate",
-     "label": "Suspicious or confirmed rate",
-     "value": 0.26582278481012656,
-     "baseline": 0.046296296296296294,
-     "change_pct": 4.741772151898735
-    },
-    {
-     "metric": "shared_phone_rate",
-     "label": "Shared phone rate",
-     "value": 0.7088607594936709,
-     "baseline": 0.11728395061728394,
-     "change_pct": 5.043970686209194
-    },
-    {
-     "metric": "shared_device_rate",
-     "label": "Shared device rate",
-     "value": 0.7088607594936709,
-     "baseline": 0.11728395061728394,
-     "change_pct": 5.043970686209194
-    },
-    {
-     "metric": "apps_per_phone",
-     "label": "Approved per distinct phone",
-     "value": 2.5483870967741935,
-     "baseline": 1.1470588235294117,
-     "change_pct": 1.2216708023159637
-    }
-   ],
-   "drill": [
-    {
-     "column": "CHANNEL",
-     "attributed_metric": "fpd0_n",
-     "top": [
-      {
-       "value": "Shop",
-       "current": 33.0,
-       "baseline_avg": 6.5,
-       "delta": 26.5,
-       "driver_value": 0.4177215189873418,
-       "share_of_increase": 1.0
-      }
-     ]
-    },
-    {
-     "column": "REGION",
-     "attributed_metric": "fpd0_n",
-     "top": [
-      {
-       "value": "North",
-       "current": 33.0,
-       "baseline_avg": 6.5,
-       "delta": 26.5,
-       "driver_value": 0.4177215189873418,
-       "share_of_increase": 1.0
-      }
-     ]
-    },
-    {
-     "column": "DISTRICT",
-     "attributed_metric": "fpd0_n",
-     "top": [
-      {
-       "value": "D04",
-       "current": 33.0,
-       "baseline_avg": 6.5,
-       "delta": 26.5,
-       "driver_value": 0.4177215189873418,
-       "share_of_increase": 1.0
-      }
-     ]
-    },
-    {
-     "column": "EMPLOYEE_ID",
-     "attributed_metric": "fpd0_n",
-     "top": [
-      {
-       "value": "E0170",
-       "current": 33.0,
-       "baseline_avg": 6.5,
-       "delta": 26.5,
-       "driver_value": 0.55,
-       "history": {
-        "EMP_SANCTION": null,
-        "EMP_SANCTION_DATE": null
-       },
-       "share_of_increase": 1.0
-      },
-      {
-       "value": "E0172",
-       "current": 0.0,
-       "baseline_avg": 0.0,
-       "delta": 0.0,
-       "driver_value": 0.0,
-       "history": {
-        "EMP_SANCTION": null,
-        "EMP_SANCTION_DATE": null
-       },
-       "share_of_increase": 0.0
-      },
-      {
-       "value": "E0171",
-       "current": 0.0,
-       "baseline_avg": 0.0,
-       "delta": 0.0,
-       "driver_value": 0.0,
-       "history": {
-        "EMP_SANCTION": null,
-        "EMP_SANCTION_DATE": null
-       },
-       "share_of_increase": 0.0
-      }
-     ]
-    }
-   ],
-   "clusters": [
-    {
-     "clusters": 8.0,
-     "applications": 56.0,
-     "largest": 8.0,
-     "fraud_signal_rate": 0.375,
-     "column": "PHONE"
-    },
-    {
-     "clusters": 4.0,
-     "applications": 56.0,
-     "largest": 17.0,
-     "fraud_signal_rate": 0.375,
-     "column": "DEVICE_ID"
-    }
-   ],
-   "triggers": [
-    {
-     "trigger": "T03_SHARED_PHONE",
-     "current": 34.0,
-     "baseline_avg": 5.5,
-     "delta": 28.5
-    },
-    {
-     "trigger": "T01_ADDRESS_MISMATCH",
-     "current": 21.0,
-     "baseline_avg": 4.0,
-     "delta": 17.0
-    },
-    {
-     "trigger": "T07_FAST_PAYOUT",
-     "current": 21.0,
-     "baseline_avg": 4.25,
-     "delta": 16.75
-    },
-    {
-     "trigger": "T05_NIGHT_APPLY",
-     "current": 2.0,
-     "baseline_avg": 0.5,
-     "delta": 1.5
-    },
-    {
-     "trigger": "T02_INCOME_JUMP",
-     "current": 1.0,
-     "baseline_avg": 0.5,
-     "delta": 0.5
-    }
-   ],
-   "cause": "Likely fraud attack",
-   "evidence": {
-    "strategy": [],
-    "fraud": [
-     "trigger_rate red (+346% vs baseline)",
-     "fraud_signal_rate red (+474% vs baseline)",
-     "shared_phone_rate red (+504% vs baseline)",
-     "shared_device_rate red (+504% vs baseline)",
-     "apps_per_phone red (+122% vs baseline)",
-     "8 shared PHONE clusters covering 56 applications"
-    ],
-    "terms_moved": []
-   }
-  },
   {
    "dimension": "Product",
    "segment": "PRODUCT=CD",
@@ -24615,22 +23861,6 @@
        "delta": 5.25,
        "driver_value": 0.04807692307692308,
        "share_of_increase": 0.12138728323699421
-      },
-      {
-       "value": "D01",
-       "current": 5.0,
-       "baseline_avg": 3.75,
-       "delta": 1.25,
-       "driver_value": 0.03225806451612903,
-       "share_of_increase": 0.028901734104046242
-      },
-      {
-       "value": "D03",
-       "current": 3.0,
-       "baseline_avg": 3.75,
-       "delta": -0.75,
-       "driver_value": 0.01948051948051948,
-       "share_of_increase": 0.0
       }
      ]
     },
@@ -24673,30 +23903,6 @@
         "SHOP_BLOCK_TYPE": null
        },
        "share_of_increase": 0.06914893617021277
-      },
-      {
-       "value": "S021",
-       "current": 3.0,
-       "baseline_avg": 0.75,
-       "delta": 2.25,
-       "driver_value": 0.07692307692307693,
-       "history": {
-        "SHOP_BLOCK_DATE": null,
-        "SHOP_BLOCK_TYPE": null
-       },
-       "share_of_increase": 0.047872340425531915
-      },
-      {
-       "value": "S001",
-       "current": 3.0,
-       "baseline_avg": 1.0,
-       "delta": 2.0,
-       "driver_value": 0.06818181818181818,
-       "history": {
-        "SHOP_BLOCK_DATE": null,
-        "SHOP_BLOCK_TYPE": null
-       },
-       "share_of_increase": 0.0425531914893617
       }
      ]
     },
@@ -24727,30 +23933,6 @@
         "EMP_SANCTION_DATE": null
        },
        "share_of_increase": 0.04564315352697095
-      },
-      {
-       "value": "E0231",
-       "current": 2.0,
-       "baseline_avg": 0.0,
-       "delta": 2.0,
-       "driver_value": 0.14285714285714285,
-       "history": {
-        "EMP_SANCTION": null,
-        "EMP_SANCTION_DATE": null
-       },
-       "share_of_increase": 0.03319502074688797
-      },
-      {
-       "value": "E0250",
-       "current": 2.0,
-       "baseline_avg": 0.0,
-       "delta": 2.0,
-       "driver_value": 0.10526315789473684,
-       "history": {
-        "EMP_SANCTION": null,
-        "EMP_SANCTION_DATE": null
-       },
-       "share_of_increase": 0.03319502074688797
       },
       {
        "value": "E0010",
@@ -24801,18 +23983,6 @@
      "current": 30.0,
      "baseline_avg": 19.5,
      "delta": 10.5
-    },
-    {
-     "trigger": "T02_INCOME_JUMP",
-     "current": 19.0,
-     "baseline_avg": 13.75,
-     "delta": 5.25
-    },
-    {
-     "trigger": "T05_NIGHT_APPLY",
-     "current": 17.0,
-     "baseline_avg": 17.0,
-     "delta": 0.0
     }
    ],
    "cause": "Likely fraud attack",
@@ -24826,6 +23996,152 @@
      "8 shared PHONE clusters covering 56 applications",
      "4 shared DEVICE_ID clusters covering 56 applications"
     ],
+    "terms_moved": []
+   }
+  },
+  {
+   "dimension": "Product",
+   "segment": "PRODUCT=CL",
+   "status": "red",
+   "drivers": [
+    "approval_rate"
+   ],
+   "moves": [
+    {
+     "metric": "approval_rate",
+     "label": "Approval rate",
+     "value": 0.7360446570972887,
+     "baseline": 0.589969912994738,
+     "change_pct": 0.2475969382253118
+    }
+   ],
+   "drill": [
+    {
+     "column": "CHANNEL",
+     "attributed_metric": "approved",
+     "top": [
+      {
+       "value": "Online",
+       "current": 538.0,
+       "baseline_avg": 418.75,
+       "delta": 119.25,
+       "driver_value": 0.7461858529819695,
+       "share_of_increase": 0.5329608938547487
+      },
+      {
+       "value": "Branch",
+       "current": 385.0,
+       "baseline_avg": 280.5,
+       "delta": 104.5,
+       "driver_value": 0.7223264540337712,
+       "share_of_increase": 0.4670391061452514
+      }
+     ]
+    },
+    {
+     "column": "REGION",
+     "attributed_metric": "approved",
+     "top": [
+      {
+       "value": "South",
+       "current": 337.0,
+       "baseline_avg": 234.25,
+       "delta": 102.75,
+       "driver_value": 0.7358078602620087,
+       "share_of_increase": 0.4592178770949721
+      },
+      {
+       "value": "North",
+       "current": 307.0,
+       "baseline_avg": 230.75,
+       "delta": 76.25,
+       "driver_value": 0.7309523809523809,
+       "share_of_increase": 0.3407821229050279
+      },
+      {
+       "value": "Central",
+       "current": 279.0,
+       "baseline_avg": 234.25,
+       "delta": 44.75,
+       "driver_value": 0.7420212765957447,
+       "share_of_increase": 0.2
+      }
+     ]
+    },
+    {
+     "column": "DISTRICT",
+     "attributed_metric": "approved",
+     "top": [
+      {
+       "value": "D03",
+       "current": 176.0,
+       "baseline_avg": 113.5,
+       "delta": 62.5,
+       "driver_value": 0.701195219123506,
+       "share_of_increase": 0.27932960893854747
+      },
+      {
+       "value": "D01",
+       "current": 166.0,
+       "baseline_avg": 117.75,
+       "delta": 48.25,
+       "driver_value": 0.7063829787234043,
+       "share_of_increase": 0.21564245810055865
+      },
+      {
+       "value": "D06",
+       "current": 161.0,
+       "baseline_avg": 120.75,
+       "delta": 40.25,
+       "driver_value": 0.7777777777777778,
+       "share_of_increase": 0.17988826815642459
+      }
+     ]
+    }
+   ],
+   "clusters": [
+    {
+     "clusters": 0.0,
+     "applications": 0.0,
+     "largest": null,
+     "fraud_signal_rate": null,
+     "column": "PHONE"
+    },
+    {
+     "clusters": 0.0,
+     "applications": 0.0,
+     "largest": null,
+     "fraud_signal_rate": null,
+     "column": "DEVICE_ID"
+    }
+   ],
+   "triggers": [
+    {
+     "trigger": "T02_INCOME_JUMP",
+     "current": 11.0,
+     "baseline_avg": 6.5,
+     "delta": 4.5
+    },
+    {
+     "trigger": "T01_ADDRESS_MISMATCH",
+     "current": 12.0,
+     "baseline_avg": 8.75,
+     "delta": 3.25
+    },
+    {
+     "trigger": "T03_SHARED_PHONE",
+     "current": 0.0,
+     "baseline_avg": 0.0,
+     "delta": 0.0
+    }
+   ],
+   "cause": "Likely underwriting change",
+   "evidence": {
+    "strategy": [
+     "PSI approved 0.23 (moderate) on PRODUCT=CL",
+     "approval_rate stepped +35% in week of 2026-11-30 on PRODUCT=CL"
+    ],
+    "fraud": [],
     "terms_moved": []
    }
   },
@@ -24927,22 +24243,6 @@
        "delta": 5.25,
        "driver_value": 0.04807692307692308,
        "share_of_increase": 0.12138728323699421
-      },
-      {
-       "value": "D01",
-       "current": 5.0,
-       "baseline_avg": 3.75,
-       "delta": 1.25,
-       "driver_value": 0.03225806451612903,
-       "share_of_increase": 0.028901734104046242
-      },
-      {
-       "value": "D03",
-       "current": 3.0,
-       "baseline_avg": 3.75,
-       "delta": -0.75,
-       "driver_value": 0.01948051948051948,
-       "share_of_increase": 0.0
       }
      ]
     },
@@ -24985,30 +24285,6 @@
         "SHOP_BLOCK_TYPE": null
        },
        "share_of_increase": 0.06914893617021277
-      },
-      {
-       "value": "S021",
-       "current": 3.0,
-       "baseline_avg": 0.75,
-       "delta": 2.25,
-       "driver_value": 0.07692307692307693,
-       "history": {
-        "SHOP_BLOCK_DATE": null,
-        "SHOP_BLOCK_TYPE": null
-       },
-       "share_of_increase": 0.047872340425531915
-      },
-      {
-       "value": "S001",
-       "current": 3.0,
-       "baseline_avg": 1.0,
-       "delta": 2.0,
-       "driver_value": 0.06818181818181818,
-       "history": {
-        "SHOP_BLOCK_DATE": null,
-        "SHOP_BLOCK_TYPE": null
-       },
-       "share_of_increase": 0.0425531914893617
       }
      ]
     },
@@ -25039,30 +24315,6 @@
         "EMP_SANCTION_DATE": null
        },
        "share_of_increase": 0.04564315352697095
-      },
-      {
-       "value": "E0231",
-       "current": 2.0,
-       "baseline_avg": 0.0,
-       "delta": 2.0,
-       "driver_value": 0.14285714285714285,
-       "history": {
-        "EMP_SANCTION": null,
-        "EMP_SANCTION_DATE": null
-       },
-       "share_of_increase": 0.03319502074688797
-      },
-      {
-       "value": "E0250",
-       "current": 2.0,
-       "baseline_avg": 0.0,
-       "delta": 2.0,
-       "driver_value": 0.10526315789473684,
-       "history": {
-        "EMP_SANCTION": null,
-        "EMP_SANCTION_DATE": null
-       },
-       "share_of_increase": 0.03319502074688797
       },
       {
        "value": "E0010",
@@ -25113,18 +24365,6 @@
      "current": 30.0,
      "baseline_avg": 19.5,
      "delta": 10.5
-    },
-    {
-     "trigger": "T02_INCOME_JUMP",
-     "current": 19.0,
-     "baseline_avg": 13.75,
-     "delta": 5.25
-    },
-    {
-     "trigger": "T05_NIGHT_APPLY",
-     "current": 17.0,
-     "baseline_avg": 17.0,
-     "delta": 0.0
     }
    ],
    "cause": "Likely fraud attack",
@@ -25138,996 +24378,6 @@
      "8 shared PHONE clusters covering 56 applications",
      "4 shared DEVICE_ID clusters covering 56 applications"
     ],
-    "terms_moved": []
-   }
-  },
-  {
-   "dimension": "Product x Region",
-   "segment": "PRODUCT=CD | REGION=North",
-   "status": "red",
-   "drivers": [
-    "fpd0_rate",
-    "trigger_rate",
-    "fraud_signal_rate",
-    "shared_phone_rate",
-    "shared_device_rate"
-   ],
-   "moves": [
-    {
-     "metric": "fpd0_rate",
-     "label": "FPD0 rate",
-     "value": 0.11538461538461539,
-     "baseline": 0.04317469729666641,
-     "change_pct": 1.6725054860668225
-    },
-    {
-     "metric": "trigger_rate",
-     "label": "Trigger hit rate",
-     "value": 0.17692307692307693,
-     "baseline": 0.056243868790993704,
-     "change_pct": 2.1456420179866345
-    },
-    {
-     "metric": "fraud_signal_rate",
-     "label": "Suspicious or confirmed rate",
-     "value": 0.05384615384615385,
-     "baseline": 0.012061301838612674,
-     "change_pct": 3.4643732962367673
-    },
-    {
-     "metric": "shared_phone_rate",
-     "label": "Shared phone rate",
-     "value": 0.14358974358974358,
-     "baseline": 0.02461139896373057,
-     "change_pct": 4.834278002699055
-    },
-    {
-     "metric": "shared_device_rate",
-     "label": "Shared device rate",
-     "value": 0.14358974358974358,
-     "baseline": 0.02461139896373057,
-     "change_pct": 4.834278002699055
-    }
-   ],
-   "drill": [
-    {
-     "column": "CHANNEL",
-     "attributed_metric": "fpd0_n",
-     "top": [
-      {
-       "value": "Shop",
-       "current": 45.0,
-       "baseline_avg": 15.25,
-       "delta": 29.75,
-       "driver_value": 0.11538461538461539,
-       "share_of_increase": 1.0
-      }
-     ]
-    },
-    {
-     "column": "DISTRICT",
-     "attributed_metric": "fpd0_n",
-     "top": [
-      {
-       "value": "D04",
-       "current": 40.0,
-       "baseline_avg": 11.5,
-       "delta": 28.5,
-       "driver_value": 0.1702127659574468,
-       "share_of_increase": 0.957983193277311
-      },
-      {
-       "value": "D01",
-       "current": 5.0,
-       "baseline_avg": 3.75,
-       "delta": 1.25,
-       "driver_value": 0.03225806451612903,
-       "share_of_increase": 0.04201680672268908
-      }
-     ]
-    },
-    {
-     "column": "SHOP_ID",
-     "attributed_metric": "fpd0_n",
-     "top": [
-      {
-       "value": "S017",
-       "current": 33.0,
-       "baseline_avg": 6.5,
-       "delta": 26.5,
-       "driver_value": 0.4177215189873418,
-       "history": {
-        "SHOP_BLOCK_DATE": null,
-        "SHOP_BLOCK_TYPE": null
-       },
-       "share_of_increase": 0.8153846153846154
-      },
-      {
-       "value": "S001",
-       "current": 3.0,
-       "baseline_avg": 1.0,
-       "delta": 2.0,
-       "driver_value": 0.06818181818181818,
-       "history": {
-        "SHOP_BLOCK_DATE": null,
-        "SHOP_BLOCK_TYPE": null
-       },
-       "share_of_increase": 0.06153846153846154
-      },
-      {
-       "value": "S002",
-       "current": 2.0,
-       "baseline_avg": 0.75,
-       "delta": 1.25,
-       "driver_value": 0.05128205128205128,
-       "history": {
-        "SHOP_BLOCK_DATE": null,
-        "SHOP_BLOCK_TYPE": null
-       },
-       "share_of_increase": 0.038461538461538464
-      },
-      {
-       "value": "S019",
-       "current": 2.0,
-       "baseline_avg": 0.75,
-       "delta": 1.25,
-       "driver_value": 0.0625,
-       "history": {
-        "SHOP_BLOCK_DATE": null,
-        "SHOP_BLOCK_TYPE": null
-       },
-       "share_of_increase": 0.038461538461538464
-      },
-      {
-       "value": "S016",
-       "current": 2.0,
-       "baseline_avg": 1.0,
-       "delta": 1.0,
-       "driver_value": 0.05714285714285714,
-       "history": {
-        "SHOP_BLOCK_DATE": null,
-        "SHOP_BLOCK_TYPE": null
-       },
-       "share_of_increase": 0.03076923076923077
-      }
-     ]
-    },
-    {
-     "column": "EMPLOYEE_ID",
-     "attributed_metric": "fpd0_n",
-     "top": [
-      {
-       "value": "E0170",
-       "current": 33.0,
-       "baseline_avg": 6.5,
-       "delta": 26.5,
-       "driver_value": 0.55,
-       "history": {
-        "EMP_SANCTION": null,
-        "EMP_SANCTION_DATE": null
-       },
-       "share_of_increase": 0.7310344827586207
-      },
-      {
-       "value": "E0010",
-       "current": 2.0,
-       "baseline_avg": 0.0,
-       "delta": 2.0,
-       "driver_value": 0.10526315789473684,
-       "history": {
-        "EMP_SANCTION": null,
-        "EMP_SANCTION_DATE": null
-       },
-       "share_of_increase": 0.05517241379310345
-      },
-      {
-       "value": "E0022",
-       "current": 2.0,
-       "baseline_avg": 0.25,
-       "delta": 1.75,
-       "driver_value": 0.13333333333333333,
-       "history": {
-        "EMP_SANCTION": null,
-        "EMP_SANCTION_DATE": null
-       },
-       "share_of_increase": 0.04827586206896552
-      },
-      {
-       "value": "E0202",
-       "current": 1.0,
-       "baseline_avg": 0.0,
-       "delta": 1.0,
-       "driver_value": 0.06666666666666667,
-       "history": {
-        "EMP_SANCTION": null,
-        "EMP_SANCTION_DATE": null
-       },
-       "share_of_increase": 0.027586206896551724
-      },
-      {
-       "value": "E0191",
-       "current": 1.0,
-       "baseline_avg": 0.0,
-       "delta": 1.0,
-       "driver_value": 0.07692307692307693,
-       "history": {
-        "EMP_SANCTION": null,
-        "EMP_SANCTION_DATE": null
-       },
-       "share_of_increase": 0.027586206896551724
-      }
-     ]
-    }
-   ],
-   "clusters": [
-    {
-     "clusters": 8.0,
-     "applications": 56.0,
-     "largest": 8.0,
-     "fraud_signal_rate": 0.375,
-     "column": "PHONE"
-    },
-    {
-     "clusters": 4.0,
-     "applications": 56.0,
-     "largest": 17.0,
-     "fraud_signal_rate": 0.375,
-     "column": "DEVICE_ID"
-    }
-   ],
-   "triggers": [
-    {
-     "trigger": "T03_SHARED_PHONE",
-     "current": 34.0,
-     "baseline_avg": 5.5,
-     "delta": 28.5
-    },
-    {
-     "trigger": "T01_ADDRESS_MISMATCH",
-     "current": 26.0,
-     "baseline_avg": 6.5,
-     "delta": 19.5
-    },
-    {
-     "trigger": "T07_FAST_PAYOUT",
-     "current": 21.0,
-     "baseline_avg": 4.25,
-     "delta": 16.75
-    },
-    {
-     "trigger": "T02_INCOME_JUMP",
-     "current": 10.0,
-     "baseline_avg": 3.25,
-     "delta": 6.75
-    },
-    {
-     "trigger": "T05_NIGHT_APPLY",
-     "current": 6.0,
-     "baseline_avg": 5.25,
-     "delta": 0.75
-    }
-   ],
-   "cause": "Likely fraud attack",
-   "evidence": {
-    "strategy": [],
-    "fraud": [
-     "trigger_rate red (+215% vs baseline)",
-     "fraud_signal_rate red (+346% vs baseline)",
-     "shared_phone_rate red (+483% vs baseline)",
-     "shared_device_rate red (+483% vs baseline)",
-     "8 shared PHONE clusters covering 56 applications",
-     "4 shared DEVICE_ID clusters covering 56 applications"
-    ],
-    "terms_moved": []
-   }
-  },
-  {
-   "dimension": "Product x Model",
-   "segment": "PRODUCT=CD | PRODUCT_MODEL=Laptop",
-   "status": "red",
-   "drivers": [
-    "fpd0_rate"
-   ],
-   "moves": [
-    {
-     "metric": "fpd0_rate",
-     "label": "FPD0 rate",
-     "value": 0.05188679245283019,
-     "baseline": 0.018594565174753854,
-     "change_pct": 1.7904278462654097
-    }
-   ],
-   "drill": [
-    {
-     "column": "CHANNEL",
-     "attributed_metric": "fpd0_n",
-     "top": [
-      {
-       "value": "Shop",
-       "current": 11.0,
-       "baseline_avg": 3.75,
-       "delta": 7.25,
-       "driver_value": 0.05188679245283019,
-       "share_of_increase": 1.0
-      }
-     ]
-    },
-    {
-     "column": "REGION",
-     "attributed_metric": "fpd0_n",
-     "top": [
-      {
-       "value": "South",
-       "current": 4.0,
-       "baseline_avg": 0.75,
-       "delta": 3.25,
-       "driver_value": 0.05333333333333334,
-       "share_of_increase": 0.4482758620689655
-      },
-      {
-       "value": "North",
-       "current": 4.0,
-       "baseline_avg": 1.75,
-       "delta": 2.25,
-       "driver_value": 0.07142857142857142,
-       "share_of_increase": 0.3103448275862069
-      },
-      {
-       "value": "Central",
-       "current": 3.0,
-       "baseline_avg": 1.25,
-       "delta": 1.75,
-       "driver_value": 0.037037037037037035,
-       "share_of_increase": 0.2413793103448276
-      }
-     ]
-    },
-    {
-     "column": "DISTRICT",
-     "attributed_metric": "fpd0_n",
-     "top": [
-      {
-       "value": "D06",
-       "current": 3.0,
-       "baseline_avg": 0.25,
-       "delta": 2.75,
-       "driver_value": 0.061224489795918366,
-       "share_of_increase": 0.3548387096774194
-      },
-      {
-       "value": "D05",
-       "current": 3.0,
-       "baseline_avg": 0.75,
-       "delta": 2.25,
-       "driver_value": 0.061224489795918366,
-       "share_of_increase": 0.2903225806451613
-      },
-      {
-       "value": "D04",
-       "current": 3.0,
-       "baseline_avg": 1.25,
-       "delta": 1.75,
-       "driver_value": 0.10344827586206896,
-       "share_of_increase": 0.22580645161290322
-      },
-      {
-       "value": "D03",
-       "current": 1.0,
-       "baseline_avg": 0.5,
-       "delta": 0.5,
-       "driver_value": 0.038461538461538464,
-       "share_of_increase": 0.06451612903225806
-      },
-      {
-       "value": "D01",
-       "current": 1.0,
-       "baseline_avg": 0.5,
-       "delta": 0.5,
-       "driver_value": 0.037037037037037035,
-       "share_of_increase": 0.06451612903225806
-      }
-     ]
-    },
-    {
-     "column": "SHOP_ID",
-     "attributed_metric": "fpd0_n",
-     "top": [
-      {
-       "value": "S016",
-       "current": 2.0,
-       "baseline_avg": 0.5,
-       "delta": 1.5,
-       "driver_value": 0.2,
-       "history": {
-        "SHOP_BLOCK_DATE": null,
-        "SHOP_BLOCK_TYPE": null
-       },
-       "share_of_increase": 0.16216216216216217
-      },
-      {
-       "value": "S002",
-       "current": 1.0,
-       "baseline_avg": 0.0,
-       "delta": 1.0,
-       "driver_value": 0.1,
-       "history": {
-        "SHOP_BLOCK_DATE": null,
-        "SHOP_BLOCK_TYPE": null
-       },
-       "share_of_increase": 0.10810810810810811
-      },
-      {
-       "value": "S023",
-       "current": 1.0,
-       "baseline_avg": 0.0,
-       "delta": 1.0,
-       "driver_value": 0.09090909090909091,
-       "history": {
-        "SHOP_BLOCK_DATE": null,
-        "SHOP_BLOCK_TYPE": null
-       },
-       "share_of_increase": 0.10810810810810811
-      },
-      {
-       "value": "S021",
-       "current": 1.0,
-       "baseline_avg": 0.0,
-       "delta": 1.0,
-       "driver_value": 0.125,
-       "history": {
-        "SHOP_BLOCK_DATE": null,
-        "SHOP_BLOCK_TYPE": null
-       },
-       "share_of_increase": 0.10810810810810811
-      },
-      {
-       "value": "S030",
-       "current": 1.0,
-       "baseline_avg": 0.0,
-       "delta": 1.0,
-       "driver_value": 0.1,
-       "history": {
-        "SHOP_BLOCK_DATE": null,
-        "SHOP_BLOCK_TYPE": null
-       },
-       "share_of_increase": 0.10810810810810811
-      }
-     ]
-    },
-    {
-     "column": "EMPLOYEE_ID",
-     "attributed_metric": "fpd0_n",
-     "top": [
-      {
-       "value": "E0271",
-       "current": 1.0,
-       "baseline_avg": 0.0,
-       "delta": 1.0,
-       "driver_value": 0.16666666666666666,
-       "history": {
-        "EMP_SANCTION": null,
-        "EMP_SANCTION_DATE": null
-       },
-       "share_of_increase": 0.096
-      },
-      {
-       "value": "E0141",
-       "current": 1.0,
-       "baseline_avg": 0.0,
-       "delta": 1.0,
-       "driver_value": 0.5,
-       "history": {
-        "EMP_SANCTION": null,
-        "EMP_SANCTION_DATE": null
-       },
-       "share_of_increase": 0.096
-      },
-      {
-       "value": "E0232",
-       "current": 1.0,
-       "baseline_avg": 0.0,
-       "delta": 1.0,
-       "driver_value": 0.25,
-       "history": {
-        "EMP_SANCTION": null,
-        "EMP_SANCTION_DATE": null
-       },
-       "share_of_increase": 0.096
-      },
-      {
-       "value": "E0160",
-       "current": 1.0,
-       "baseline_avg": 0.0,
-       "delta": 1.0,
-       "driver_value": 0.3333333333333333,
-       "history": {
-        "EMP_SANCTION": null,
-        "EMP_SANCTION_DATE": null
-       },
-       "share_of_increase": 0.096
-      },
-      {
-       "value": "E0210",
-       "current": 1.0,
-       "baseline_avg": 0.0,
-       "delta": 1.0,
-       "driver_value": 0.2,
-       "history": {
-        "EMP_SANCTION": null,
-        "EMP_SANCTION_DATE": null
-       },
-       "share_of_increase": 0.096
-      }
-     ]
-    }
-   ],
-   "clusters": [
-    {
-     "clusters": 0.0,
-     "applications": 0.0,
-     "largest": null,
-     "fraud_signal_rate": null,
-     "column": "PHONE"
-    },
-    {
-     "clusters": 0.0,
-     "applications": 0.0,
-     "largest": null,
-     "fraud_signal_rate": null,
-     "column": "DEVICE_ID"
-    }
-   ],
-   "triggers": [
-    {
-     "trigger": "T05_NIGHT_APPLY",
-     "current": 4.0,
-     "baseline_avg": 3.0,
-     "delta": 1.0
-    },
-    {
-     "trigger": "T03_SHARED_PHONE",
-     "current": 0.0,
-     "baseline_avg": 0.0,
-     "delta": 0.0
-    },
-    {
-     "trigger": "T07_FAST_PAYOUT",
-     "current": 0.0,
-     "baseline_avg": 0.0,
-     "delta": 0.0
-    },
-    {
-     "trigger": "T02_INCOME_JUMP",
-     "current": 3.0,
-     "baseline_avg": 3.25,
-     "delta": -0.25
-    },
-    {
-     "trigger": "T01_ADDRESS_MISMATCH",
-     "current": 3.0,
-     "baseline_avg": 3.5,
-     "delta": -0.5
-    }
-   ],
-   "cause": "Unclear",
-   "evidence": {
-    "strategy": [],
-    "fraud": [],
-    "terms_moved": []
-   }
-  },
-  {
-   "dimension": "Product x Model",
-   "segment": "PRODUCT=CD | PRODUCT_MODEL=Other phone",
-   "status": "red",
-   "drivers": [
-    "fpd0_rate"
-   ],
-   "moves": [
-    {
-     "metric": "fpd0_rate",
-     "label": "FPD0 rate",
-     "value": 0.06177606177606178,
-     "baseline": 0.025957729362722864,
-     "change_pct": 1.3798715562839858
-    }
-   ],
-   "drill": [
-    {
-     "column": "CHANNEL",
-     "attributed_metric": "fpd0_n",
-     "top": [
-      {
-       "value": "Shop",
-       "current": 16.0,
-       "baseline_avg": 6.75,
-       "delta": 9.25,
-       "driver_value": 0.06177606177606178,
-       "share_of_increase": 1.0
-      }
-     ]
-    },
-    {
-     "column": "REGION",
-     "attributed_metric": "fpd0_n",
-     "top": [
-      {
-       "value": "Central",
-       "current": 6.0,
-       "baseline_avg": 2.75,
-       "delta": 3.25,
-       "driver_value": 0.06976744186046512,
-       "share_of_increase": 0.35135135135135137
-      },
-      {
-       "value": "South",
-       "current": 5.0,
-       "baseline_avg": 2.0,
-       "delta": 3.0,
-       "driver_value": 0.05813953488372093,
-       "share_of_increase": 0.32432432432432434
-      },
-      {
-       "value": "North",
-       "current": 5.0,
-       "baseline_avg": 2.0,
-       "delta": 3.0,
-       "driver_value": 0.05747126436781609,
-       "share_of_increase": 0.32432432432432434
-      }
-     ]
-    },
-    {
-     "column": "DISTRICT",
-     "attributed_metric": "fpd0_n",
-     "top": [
-      {
-       "value": "D05",
-       "current": 4.0,
-       "baseline_avg": 1.25,
-       "delta": 2.75,
-       "driver_value": 0.07692307692307693,
-       "share_of_increase": 0.2972972972972973
-      },
-      {
-       "value": "D06",
-       "current": 3.0,
-       "baseline_avg": 0.5,
-       "delta": 2.5,
-       "driver_value": 0.057692307692307696,
-       "share_of_increase": 0.2702702702702703
-      },
-      {
-       "value": "D04",
-       "current": 3.0,
-       "baseline_avg": 1.0,
-       "delta": 2.0,
-       "driver_value": 0.06521739130434782,
-       "share_of_increase": 0.21621621621621623
-      },
-      {
-       "value": "D01",
-       "current": 2.0,
-       "baseline_avg": 1.0,
-       "delta": 1.0,
-       "driver_value": 0.04878048780487805,
-       "share_of_increase": 0.10810810810810811
-      },
-      {
-       "value": "D03",
-       "current": 2.0,
-       "baseline_avg": 1.5,
-       "delta": 0.5,
-       "driver_value": 0.058823529411764705,
-       "share_of_increase": 0.05405405405405406
-      }
-     ]
-    },
-    {
-     "column": "SHOP_ID",
-     "attributed_metric": "fpd0_n",
-     "top": [
-      {
-       "value": "S001",
-       "current": 2.0,
-       "baseline_avg": 0.0,
-       "delta": 2.0,
-       "driver_value": 0.2,
-       "history": {
-        "SHOP_BLOCK_DATE": null,
-        "SHOP_BLOCK_TYPE": null
-       },
-       "share_of_increase": 0.16
-      },
-      {
-       "value": "S025",
-       "current": 2.0,
-       "baseline_avg": 0.0,
-       "delta": 2.0,
-       "driver_value": 0.15384615384615385,
-       "history": {
-        "SHOP_BLOCK_DATE": null,
-        "SHOP_BLOCK_TYPE": null
-       },
-       "share_of_increase": 0.16
-      },
-      {
-       "value": "S029",
-       "current": 2.0,
-       "baseline_avg": 0.0,
-       "delta": 2.0,
-       "driver_value": 0.18181818181818182,
-       "history": {
-        "SHOP_BLOCK_DATE": null,
-        "SHOP_BLOCK_TYPE": null
-       },
-       "share_of_increase": 0.16
-      },
-      {
-       "value": "S018",
-       "current": 2.0,
-       "baseline_avg": 0.25,
-       "delta": 1.75,
-       "driver_value": 0.16666666666666666,
-       "history": {
-        "SHOP_BLOCK_DATE": null,
-        "SHOP_BLOCK_TYPE": null
-       },
-       "share_of_increase": 0.14
-      },
-      {
-       "value": "S019",
-       "current": 1.0,
-       "baseline_avg": 0.0,
-       "delta": 1.0,
-       "driver_value": 0.1,
-       "history": {
-        "SHOP_BLOCK_DATE": null,
-        "SHOP_BLOCK_TYPE": null
-       },
-       "share_of_increase": 0.08
-      }
-     ]
-    },
-    {
-     "column": "EMPLOYEE_ID",
-     "attributed_metric": "fpd0_n",
-     "top": [
-      {
-       "value": "E0292",
-       "current": 2.0,
-       "baseline_avg": 0.0,
-       "delta": 2.0,
-       "driver_value": 0.4,
-       "history": {
-        "EMP_SANCTION": null,
-        "EMP_SANCTION_DATE": null
-       },
-       "share_of_increase": 0.13114754098360656
-      },
-      {
-       "value": "E0072",
-       "current": 1.0,
-       "baseline_avg": 0.0,
-       "delta": 1.0,
-       "driver_value": 0.25,
-       "history": {
-        "EMP_SANCTION": null,
-        "EMP_SANCTION_DATE": null
-       },
-       "share_of_increase": 0.06557377049180328
-      },
-      {
-       "value": "E0231",
-       "current": 1.0,
-       "baseline_avg": 0.0,
-       "delta": 1.0,
-       "driver_value": 0.3333333333333333,
-       "history": {
-        "EMP_SANCTION": null,
-        "EMP_SANCTION_DATE": null
-       },
-       "share_of_increase": 0.06557377049180328
-      },
-      {
-       "value": "E0280",
-       "current": 1.0,
-       "baseline_avg": 0.0,
-       "delta": 1.0,
-       "driver_value": 0.1111111111111111,
-       "history": {
-        "EMP_SANCTION": null,
-        "EMP_SANCTION_DATE": null
-       },
-       "share_of_increase": 0.06557377049180328
-      },
-      {
-       "value": "E0192",
-       "current": 1.0,
-       "baseline_avg": 0.0,
-       "delta": 1.0,
-       "driver_value": 0.3333333333333333,
-       "history": {
-        "EMP_SANCTION": null,
-        "EMP_SANCTION_DATE": null
-       },
-       "share_of_increase": 0.06557377049180328
-      }
-     ]
-    }
-   ],
-   "clusters": [
-    {
-     "clusters": 0.0,
-     "applications": 0.0,
-     "largest": null,
-     "fraud_signal_rate": null,
-     "column": "PHONE"
-    },
-    {
-     "clusters": 0.0,
-     "applications": 0.0,
-     "largest": null,
-     "fraud_signal_rate": null,
-     "column": "DEVICE_ID"
-    }
-   ],
-   "triggers": [
-    {
-     "trigger": "T02_INCOME_JUMP",
-     "current": 4.0,
-     "baseline_avg": 3.75,
-     "delta": 0.25
-    },
-    {
-     "trigger": "T03_SHARED_PHONE",
-     "current": 0.0,
-     "baseline_avg": 0.0,
-     "delta": 0.0
-    },
-    {
-     "trigger": "T07_FAST_PAYOUT",
-     "current": 0.0,
-     "baseline_avg": 0.0,
-     "delta": 0.0
-    },
-    {
-     "trigger": "T01_ADDRESS_MISMATCH",
-     "current": 3.0,
-     "baseline_avg": 3.5,
-     "delta": -0.5
-    },
-    {
-     "trigger": "T05_NIGHT_APPLY",
-     "current": 3.0,
-     "baseline_avg": 4.75,
-     "delta": -1.75
-    }
-   ],
-   "cause": "Unclear",
-   "evidence": {
-    "strategy": [],
-    "fraud": [],
-    "terms_moved": []
-   }
-  },
-  {
-   "dimension": "Product x Region",
-   "segment": "PRODUCT=CL | REGION=Central",
-   "status": "red",
-   "drivers": [
-    "approval_rate"
-   ],
-   "moves": [
-    {
-     "metric": "approval_rate",
-     "label": "Approval rate",
-     "value": 0.7420212765957447,
-     "baseline": 0.577389432706777,
-     "change_pct": 0.28513137678530176
-    }
-   ],
-   "drill": [
-    {
-     "column": "CHANNEL",
-     "attributed_metric": "approved",
-     "top": [
-      {
-       "value": "Online",
-       "current": 163.0,
-       "baseline_avg": 137.75,
-       "delta": 25.25,
-       "driver_value": 0.7652582159624414,
-       "share_of_increase": 0.5642458100558659
-      },
-      {
-       "value": "Branch",
-       "current": 116.0,
-       "baseline_avg": 96.5,
-       "delta": 19.5,
-       "driver_value": 0.7116564417177914,
-       "share_of_increase": 0.43575418994413406
-      }
-     ]
-    },
-    {
-     "column": "DISTRICT",
-     "attributed_metric": "approved",
-     "top": [
-      {
-       "value": "D05",
-       "current": 150.0,
-       "baseline_avg": 119.75,
-       "delta": 30.25,
-       "driver_value": 0.7772020725388601,
-       "share_of_increase": 0.6759776536312849
-      },
-      {
-       "value": "D02",
-       "current": 129.0,
-       "baseline_avg": 114.5,
-       "delta": 14.5,
-       "driver_value": 0.7049180327868853,
-       "share_of_increase": 0.3240223463687151
-      }
-     ]
-    }
-   ],
-   "clusters": [
-    {
-     "clusters": 0.0,
-     "applications": 0.0,
-     "largest": null,
-     "fraud_signal_rate": null,
-     "column": "PHONE"
-    },
-    {
-     "clusters": 0.0,
-     "applications": 0.0,
-     "largest": null,
-     "fraud_signal_rate": null,
-     "column": "DEVICE_ID"
-    }
-   ],
-   "triggers": [
-    {
-     "trigger": "T02_INCOME_JUMP",
-     "current": 4.0,
-     "baseline_avg": 2.75,
-     "delta": 1.25
-    },
-    {
-     "trigger": "T01_ADDRESS_MISMATCH",
-     "current": 3.0,
-     "baseline_avg": 2.75,
-     "delta": 0.25
-    },
-    {
-     "trigger": "T03_SHARED_PHONE",
-     "current": 0.0,
-     "baseline_avg": 0.0,
-     "delta": 0.0
-    },
-    {
-     "trigger": "T07_FAST_PAYOUT",
-     "current": 0.0,
-     "baseline_avg": 0.0,
-     "delta": 0.0
-    },
-    {
-     "trigger": "T05_NIGHT_APPLY",
-     "current": 1.0,
-     "baseline_avg": 3.0,
-     "delta": -2.0
-    }
-   ],
-   "cause": "Likely underwriting change",
-   "evidence": {
-    "strategy": [
-     "PSI approved 0.23 (moderate) on PRODUCT=CL",
-     "approval_rate stepped +35% in week of 2026-11-30 on PRODUCT=CL"
-    ],
-    "fraud": [],
     "terms_moved": []
    }
   },
@@ -26205,22 +24455,6 @@
        "delta": 19.0,
        "driver_value": 0.696969696969697,
        "share_of_increase": 0.15932914046121593
-      },
-      {
-       "value": "D02",
-       "current": 81.0,
-       "baseline_avg": 66.5,
-       "delta": 14.5,
-       "driver_value": 0.7232142857142857,
-       "share_of_increase": 0.12159329140461216
-      },
-      {
-       "value": "D05",
-       "current": 82.0,
-       "baseline_avg": 71.25,
-       "delta": 10.75,
-       "driver_value": 0.8118811881188119,
-       "share_of_increase": 0.09014675052410902
       }
      ]
     }
@@ -26259,432 +24493,6 @@
      "current": 5.0,
      "baseline_avg": 3.5,
      "delta": 1.5
-    },
-    {
-     "trigger": "T03_SHARED_PHONE",
-     "current": 0.0,
-     "baseline_avg": 0.0,
-     "delta": 0.0
-    },
-    {
-     "trigger": "T07_FAST_PAYOUT",
-     "current": 0.0,
-     "baseline_avg": 0.0,
-     "delta": 0.0
-    }
-   ],
-   "cause": "Likely underwriting change",
-   "evidence": {
-    "strategy": [
-     "PSI approved 0.23 (moderate) on PRODUCT=CL",
-     "approval_rate stepped +35% in week of 2026-11-30 on PRODUCT=CL"
-    ],
-    "fraud": [],
-    "terms_moved": []
-   }
-  },
-  {
-   "dimension": "Product",
-   "segment": "PRODUCT=CL",
-   "status": "red",
-   "drivers": [
-    "approval_rate"
-   ],
-   "moves": [
-    {
-     "metric": "approval_rate",
-     "label": "Approval rate",
-     "value": 0.7360446570972887,
-     "baseline": 0.589969912994738,
-     "change_pct": 0.2475969382253118
-    }
-   ],
-   "drill": [
-    {
-     "column": "CHANNEL",
-     "attributed_metric": "approved",
-     "top": [
-      {
-       "value": "Online",
-       "current": 538.0,
-       "baseline_avg": 418.75,
-       "delta": 119.25,
-       "driver_value": 0.7461858529819695,
-       "share_of_increase": 0.5329608938547487
-      },
-      {
-       "value": "Branch",
-       "current": 385.0,
-       "baseline_avg": 280.5,
-       "delta": 104.5,
-       "driver_value": 0.7223264540337712,
-       "share_of_increase": 0.4670391061452514
-      }
-     ]
-    },
-    {
-     "column": "REGION",
-     "attributed_metric": "approved",
-     "top": [
-      {
-       "value": "South",
-       "current": 337.0,
-       "baseline_avg": 234.25,
-       "delta": 102.75,
-       "driver_value": 0.7358078602620087,
-       "share_of_increase": 0.4592178770949721
-      },
-      {
-       "value": "North",
-       "current": 307.0,
-       "baseline_avg": 230.75,
-       "delta": 76.25,
-       "driver_value": 0.7309523809523809,
-       "share_of_increase": 0.3407821229050279
-      },
-      {
-       "value": "Central",
-       "current": 279.0,
-       "baseline_avg": 234.25,
-       "delta": 44.75,
-       "driver_value": 0.7420212765957447,
-       "share_of_increase": 0.2
-      }
-     ]
-    },
-    {
-     "column": "DISTRICT",
-     "attributed_metric": "approved",
-     "top": [
-      {
-       "value": "D03",
-       "current": 176.0,
-       "baseline_avg": 113.5,
-       "delta": 62.5,
-       "driver_value": 0.701195219123506,
-       "share_of_increase": 0.27932960893854747
-      },
-      {
-       "value": "D01",
-       "current": 166.0,
-       "baseline_avg": 117.75,
-       "delta": 48.25,
-       "driver_value": 0.7063829787234043,
-       "share_of_increase": 0.21564245810055865
-      },
-      {
-       "value": "D06",
-       "current": 161.0,
-       "baseline_avg": 120.75,
-       "delta": 40.25,
-       "driver_value": 0.7777777777777778,
-       "share_of_increase": 0.17988826815642459
-      },
-      {
-       "value": "D05",
-       "current": 150.0,
-       "baseline_avg": 119.75,
-       "delta": 30.25,
-       "driver_value": 0.7772020725388601,
-       "share_of_increase": 0.13519553072625698
-      },
-      {
-       "value": "D04",
-       "current": 141.0,
-       "baseline_avg": 113.0,
-       "delta": 28.0,
-       "driver_value": 0.7621621621621621,
-       "share_of_increase": 0.12513966480446928
-      }
-     ]
-    }
-   ],
-   "clusters": [
-    {
-     "clusters": 0.0,
-     "applications": 0.0,
-     "largest": null,
-     "fraud_signal_rate": null,
-     "column": "PHONE"
-    },
-    {
-     "clusters": 0.0,
-     "applications": 0.0,
-     "largest": null,
-     "fraud_signal_rate": null,
-     "column": "DEVICE_ID"
-    }
-   ],
-   "triggers": [
-    {
-     "trigger": "T02_INCOME_JUMP",
-     "current": 11.0,
-     "baseline_avg": 6.5,
-     "delta": 4.5
-    },
-    {
-     "trigger": "T01_ADDRESS_MISMATCH",
-     "current": 12.0,
-     "baseline_avg": 8.75,
-     "delta": 3.25
-    },
-    {
-     "trigger": "T03_SHARED_PHONE",
-     "current": 0.0,
-     "baseline_avg": 0.0,
-     "delta": 0.0
-    },
-    {
-     "trigger": "T05_NIGHT_APPLY",
-     "current": 9.0,
-     "baseline_avg": 9.0,
-     "delta": 0.0
-    },
-    {
-     "trigger": "T07_FAST_PAYOUT",
-     "current": 0.0,
-     "baseline_avg": 0.0,
-     "delta": 0.0
-    }
-   ],
-   "cause": "Likely underwriting change",
-   "evidence": {
-    "strategy": [
-     "PSI approved 0.23 (moderate) on PRODUCT=CL",
-     "approval_rate stepped +35% in week of 2026-11-30 on PRODUCT=CL"
-    ],
-    "fraud": [],
-    "terms_moved": []
-   }
-  },
-  {
-   "dimension": "Product x Region",
-   "segment": "PRODUCT=CL | REGION=North",
-   "status": "red",
-   "drivers": [
-    "approval_rate"
-   ],
-   "moves": [
-    {
-     "metric": "approval_rate",
-     "label": "Approval rate",
-     "value": 0.7309523809523809,
-     "baseline": 0.593024986805747,
-     "change_pct": 0.23258277006094147
-    }
-   ],
-   "drill": [
-    {
-     "column": "CHANNEL",
-     "attributed_metric": "approved",
-     "top": [
-      {
-       "value": "Branch",
-       "current": 137.0,
-       "baseline_avg": 90.25,
-       "delta": 46.75,
-       "driver_value": 0.7287234042553191,
-       "share_of_increase": 0.6131147540983607
-      },
-      {
-       "value": "Online",
-       "current": 170.0,
-       "baseline_avg": 140.5,
-       "delta": 29.5,
-       "driver_value": 0.7327586206896551,
-       "share_of_increase": 0.38688524590163936
-      }
-     ]
-    },
-    {
-     "column": "DISTRICT",
-     "attributed_metric": "approved",
-     "top": [
-      {
-       "value": "D01",
-       "current": 166.0,
-       "baseline_avg": 117.75,
-       "delta": 48.25,
-       "driver_value": 0.7063829787234043,
-       "share_of_increase": 0.6327868852459017
-      },
-      {
-       "value": "D04",
-       "current": 141.0,
-       "baseline_avg": 113.0,
-       "delta": 28.0,
-       "driver_value": 0.7621621621621621,
-       "share_of_increase": 0.36721311475409835
-      }
-     ]
-    }
-   ],
-   "clusters": [
-    {
-     "clusters": 0.0,
-     "applications": 0.0,
-     "largest": null,
-     "fraud_signal_rate": null,
-     "column": "PHONE"
-    },
-    {
-     "clusters": 0.0,
-     "applications": 0.0,
-     "largest": null,
-     "fraud_signal_rate": null,
-     "column": "DEVICE_ID"
-    }
-   ],
-   "triggers": [
-    {
-     "trigger": "T01_ADDRESS_MISMATCH",
-     "current": 6.0,
-     "baseline_avg": 2.25,
-     "delta": 3.75
-    },
-    {
-     "trigger": "T02_INCOME_JUMP",
-     "current": 4.0,
-     "baseline_avg": 2.0,
-     "delta": 2.0
-    },
-    {
-     "trigger": "T03_SHARED_PHONE",
-     "current": 0.0,
-     "baseline_avg": 0.0,
-     "delta": 0.0
-    },
-    {
-     "trigger": "T07_FAST_PAYOUT",
-     "current": 0.0,
-     "baseline_avg": 0.0,
-     "delta": 0.0
-    },
-    {
-     "trigger": "T05_NIGHT_APPLY",
-     "current": 2.0,
-     "baseline_avg": 3.75,
-     "delta": -1.75
-    }
-   ],
-   "cause": "Likely underwriting change",
-   "evidence": {
-    "strategy": [
-     "PSI approved 0.23 (moderate) on PRODUCT=CL",
-     "approval_rate stepped +35% in week of 2026-11-30 on PRODUCT=CL"
-    ],
-    "fraud": [],
-    "terms_moved": []
-   }
-  },
-  {
-   "dimension": "Product x Region",
-   "segment": "PRODUCT=CL | REGION=South",
-   "status": "red",
-   "drivers": [
-    "approval_rate"
-   ],
-   "moves": [
-    {
-     "metric": "approval_rate",
-     "label": "Approval rate",
-     "value": 0.7358078602620087,
-     "baseline": 0.6002716677323343,
-     "change_pct": 0.22579142047748793
-    }
-   ],
-   "drill": [
-    {
-     "column": "CHANNEL",
-     "attributed_metric": "approved",
-     "top": [
-      {
-       "value": "Online",
-       "current": 205.0,
-       "baseline_avg": 140.5,
-       "delta": 64.5,
-       "driver_value": 0.7427536231884058,
-       "share_of_increase": 0.6277372262773723
-      },
-      {
-       "value": "Branch",
-       "current": 132.0,
-       "baseline_avg": 93.75,
-       "delta": 38.25,
-       "driver_value": 0.7252747252747253,
-       "share_of_increase": 0.3722627737226277
-      }
-     ]
-    },
-    {
-     "column": "DISTRICT",
-     "attributed_metric": "approved",
-     "top": [
-      {
-       "value": "D03",
-       "current": 176.0,
-       "baseline_avg": 113.5,
-       "delta": 62.5,
-       "driver_value": 0.701195219123506,
-       "share_of_increase": 0.6082725060827251
-      },
-      {
-       "value": "D06",
-       "current": 161.0,
-       "baseline_avg": 120.75,
-       "delta": 40.25,
-       "driver_value": 0.7777777777777778,
-       "share_of_increase": 0.39172749391727496
-      }
-     ]
-    }
-   ],
-   "clusters": [
-    {
-     "clusters": 0.0,
-     "applications": 0.0,
-     "largest": null,
-     "fraud_signal_rate": null,
-     "column": "PHONE"
-    },
-    {
-     "clusters": 0.0,
-     "applications": 0.0,
-     "largest": null,
-     "fraud_signal_rate": null,
-     "column": "DEVICE_ID"
-    }
-   ],
-   "triggers": [
-    {
-     "trigger": "T05_NIGHT_APPLY",
-     "current": 6.0,
-     "baseline_avg": 2.25,
-     "delta": 3.75
-    },
-    {
-     "trigger": "T02_INCOME_JUMP",
-     "current": 3.0,
-     "baseline_avg": 1.75,
-     "delta": 1.25
-    },
-    {
-     "trigger": "T03_SHARED_PHONE",
-     "current": 0.0,
-     "baseline_avg": 0.0,
-     "delta": 0.0
-    },
-    {
-     "trigger": "T07_FAST_PAYOUT",
-     "current": 0.0,
-     "baseline_avg": 0.0,
-     "delta": 0.0
-    },
-    {
-     "trigger": "T01_ADDRESS_MISMATCH",
-     "current": 3.0,
-     "baseline_avg": 3.75,
-     "delta": -0.75
     }
    ],
    "cause": "Likely underwriting change",
@@ -26771,22 +24579,6 @@
        "delta": 19.5,
        "driver_value": 0.7391304347826086,
        "share_of_increase": 0.18660287081339713
-      },
-      {
-       "value": "D04",
-       "current": 63.0,
-       "baseline_avg": 45.5,
-       "delta": 17.5,
-       "driver_value": 0.7411764705882353,
-       "share_of_increase": 0.1674641148325359
-      },
-      {
-       "value": "D06",
-       "current": 62.0,
-       "baseline_avg": 47.0,
-       "delta": 15.0,
-       "driver_value": 0.775,
-       "share_of_increase": 0.14354066985645933
       }
      ]
     }
@@ -26825,18 +24617,6 @@
      "current": 0.0,
      "baseline_avg": 0.0,
      "delta": 0.0
-    },
-    {
-     "trigger": "T01_ADDRESS_MISMATCH",
-     "current": 3.0,
-     "baseline_avg": 4.5,
-     "delta": -1.5
-    },
-    {
-     "trigger": "T05_NIGHT_APPLY",
-     "current": 1.0,
-     "baseline_avg": 3.25,
-     "delta": -2.25
     }
    ],
    "cause": "Likely underwriting change",

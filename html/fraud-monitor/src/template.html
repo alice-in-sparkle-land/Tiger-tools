@@ -75,6 +75,11 @@ td.num,th.num{text-align:right}
 .inc{border-left:4px solid var(--red);padding:12px 14px;background:var(--panel);border-radius:0 var(--radius) var(--radius) 0;border-top:1px solid var(--line);border-right:1px solid var(--line);border-bottom:1px solid var(--line);margin-bottom:12px}
 .inc.uw{border-left-color:var(--amber)}
 .inc .pill{white-space:normal}
+.rtabs{display:flex;gap:4px;overflow-x:auto;position:sticky;top:57px;z-index:4;background:var(--bg);padding:6px 0 8px;margin:-4px 0 12px;scrollbar-width:thin}
+.rtabs button{flex:none;border:1px solid var(--line);background:var(--panel);color:var(--fg);padding:6px 12px;border-radius:999px;cursor:pointer;font:inherit;font-size:13px}
+.rtabs button.on{background:var(--accent-soft);border-color:var(--accent);font-weight:600}
+.rtab-off{display:none}
+@media print{.rtab-off{display:block!important}}
 .seglink{background:none;border:none;padding:0;margin:0;color:var(--accent);font:inherit;font-weight:inherit;cursor:pointer;text-align:left;text-decoration:underline dotted;text-underline-offset:3px}
 .seglink[aria-expanded=true]{text-decoration:underline}
 tr.seg-detail>td{background:var(--bg);padding:10px 12px}
@@ -170,7 +175,7 @@ function emptyConfig() {
       { id: "apps", label: "Applications", agg: "count", where: [], format: "int", alert: "none" }],
     alerts: { red_pct: 0.5, amber_pct: 0.15, watch_ratio: 0.7, volume_metric: "apps", min_volume: 30, z_red: 3, z_amber: 2, min_events: 5 },
     strategy: { dimensions: ["Product"], score_column: "SCORE", approved_where: [], psi_bins: 10, psi_moderate: 0.1, psi_major: 0.25, step_metrics: [], step_threshold_pct: 0.1, step_window_weeks: 2, default_lag_weeks: 6, levers: [] },
-    investigation: { statuses: ["red"], max_segments: 15, drill_columns: [], top_n: 5, cluster_columns: [], cluster_min_count: 3, fraud_flag_column: "", fraud_signal_metrics: [], merge_on: [], history_columns: {}, sample_id_column: "", sample_size: 0, sample_rank_column: "", sample_where: [] },
+    investigation: { statuses: ["red"], max_segments: 5, drill_columns: [], top_n: 3, cluster_columns: [], cluster_min_count: 3, fraud_flag_column: "", fraud_signal_metrics: [], merge_on: [], history_columns: {}, sample_id_column: "", sample_size: 0, sample_rank_column: "", sample_where: [] },
     actions: [], incidents: { exposure_metric: "", likelihood_metric: "", contained_weeks: 2, close_weeks: 6 },
     report: { top_incidents: 3, headline_metrics: [], trend_dimensions: ["Product"], capacity_metrics: [] }
   };
@@ -548,7 +553,7 @@ function drawInvestigation(s) {
   s.append(h("p", { class: "help" }, "Only flagged segments are investigated. For each one the engine finds where the increase is concentrated, looks for clusters of shared identifiers, lists the triggers that grew, and checks past blocks or sanctions on the shops and staff involved. Suspicious and confirmed results can be combined into one fraud signal (a derived column)."));
   s.append(h("div", { class: "grid" },
     field("Investigate segments that are", chips(iv.statuses, ["red", "amber"])),
-    field("At most this many segments", inp(iv, "max_segments", { type: "number" })),
+    field("At most this many segments", inp(iv, "max_segments", { type: "number" }), "the slowest step: each segment costs a few seconds"),
     field("Top entries per drill-down", inp(iv, "top_n", { type: "number" })),
     field("Fraud signal column", sel(iv, "fraud_flag_column", columnsKnown())),
     field("Cluster when shared by at least", inp(iv, "cluster_min_count", { type: "number" }))));
@@ -917,7 +922,7 @@ function renderReport() {
   const incSec = h("section", { class: "card", id: "r-incidents" }, h("h2", {}, `2. Top incidents (${Math.min(topN, incs.length)} of ${incs.length})`));
   if (!incs.length) incSec.append(h("p", {}, "No flagged segments this week."));
   incs.slice(0, topN).forEach((inc, i) => incSec.append(incidentCard(inc, i, M)));
-  if (incs.length > topN) incSec.append(h("p", { class: "sub" }, `${incs.length - topN} smaller incident(s) are in the appendix.`));
+  if (incs.length > topN) incSec.append(h("p", { class: "sub" }, `${incs.length - topN} smaller incident(s) are in the `, h("button", { class: "seglink", type: "button", onclick: () => rep.showTab("r-appendix") }, "Appendix"), "."));
   rep.append(incSec);
 
   // capacity
@@ -1015,6 +1020,21 @@ function renderReport() {
   };
   search.addEventListener("input", applySearch);
   rep.append(app);
+  // one section at a time, picked from a tab bar under the title (printing shows them all)
+  const TABS = { "r-portfolio": "Portfolio", "r-incidents": `Incidents (${incs.length})`, "r-capacity": "Capacity", "r-uw": "Underwriting", "r-actions": "Actions", "r-watch": "Watch list", "r-appendix": "Appendix" };
+  const secs = [...rep.querySelectorAll(":scope > section.card[id]")].filter((s) => TABS[s.id]);
+  const tabBar = h("div", { class: "rtabs noprint", role: "tablist", "aria-label": "Report sections" });
+  const showTab = (id) => {
+    if (!secs.some((s) => s.id === id)) id = secs[0]?.id;
+    for (const s of secs) s.classList.toggle("rtab-off", s.id !== id);
+    for (const b of tabBar.children) { const on = b.dataset.id === id; b.classList.toggle("on", on); b.setAttribute("aria-selected", String(on)); }
+    store("fraudtool.rtab", id);
+    tabBar.querySelector(".on")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  };
+  for (const s of secs) tabBar.append(h("button", { type: "button", role: "tab", "data-id": s.id, onclick: () => showTab(s.id) }, TABS[s.id]));
+  rep.firstChild.after(tabBar);
+  rep.showTab = showTab;
+  showTab(load("fraudtool.rtab") || "r-portfolio");
   v.append(rep);
 }
 const STATUS_ORDER = { red: 3, amber: 2, watch: 1, green: 0 };
@@ -1025,37 +1045,48 @@ function describeMetric(m) {
   const w = (m.where || []).map((c) => `${c.column} ${(OPS.find((o) => o[0] === c.op) || [0, c.op])[1]} ${NOVAL.has(c.op) ? "" : [].concat(c.values ?? c.value ?? "").join(", ")}`.trim()).join(" and ");
   return `${names[m.agg] || m.agg} ${m.column || "rows"}${w ? " where " + w : ""}${m.maturity_days ? ` (needs ${m.maturity_days} days)` : ""}`;
 }
+// a short incident card: cause, size, what moved, where it concentrates, next step; the rest in "Details"
 function incidentCard(inc, i, M) {
   const uw = /underwriting/i.test(inc.cause || "") && !/fraud/i.test(inc.cause || "");
   const card = h("div", { class: "inc" + (uw ? " uw" : "") });
   card.append(h("div", { class: "row" }, h("span", { class: "pill " + (uw ? "amber" : "red") }, inc.cause || "Unclear"), h("span", { class: "pill muted" }, inc.status), h("span", { class: "sub" }, "since " + inc.first_seen)));
   const dimOf = (R.segment_status || []).find((s) => s.segment === inc.key)?.dimension || R.dimensions[0].name;
   card.append(h("h3", { style: "margin-top:6px" }, `${i + 1}. `, segLink(inc.key.replace(/ \| /g, " · "), dimOf, inc.key, inc.moves?.[0]?.metric)));
-  card.append(h("div", { class: "row", style: "gap:20px;margin:4px 0 8px" },
-    h("div", {}, h("div", { class: "sub" }, "Expected loss"), h("div", { class: "kpi" }, fmtMoney(inc.expected_loss || 0))),
-    h("div", {}, h("div", { class: "sub" }, "Exposure at risk"), h("div", { class: "kpi" }, fmtMoney(inc.exposure || 0))),
-    h("div", {}, h("div", { class: "sub" }, "Volume growth"), h("div", { class: "kpi" }, ((inc.growth || 0) >= 0 ? "+" : "") + ((inc.growth || 0) * 100).toFixed(0) + "%"))));
-  const cols = h("div", { class: "cols2" });
-  cols.append(h("div", {}, h("b", {}, "What moved"), h("ul", {}, (inc.moves || []).map((m) => h("li", {}, `${m.label}: ${fmt(m.value, M[m.metric]?.format)} vs ${fmt(m.baseline, M[m.metric]?.format)}`)))));
-  const where = h("ul", {});
-  for (const d of inc.drill || []) {
-    const t = (d.top || []).filter((x) => x.delta > 0 && x.share_of_increase >= 0.3).slice(0, 2);
-    for (const x of t) {
-      const hist = x.history ? Object.entries(x.history).filter(([, v]) => v && v !== "None").map(([k, v]) => `${k} ${v}`).join(", ") : "";
-      where.append(h("li", {}, `${d.column} ${x.value}: ${(x.share_of_increase * 100).toFixed(0)}% of the increase`, hist ? h("span", { class: "sub" }, ` · history: ${hist}`) : null));
-    }
+  const g = inc.growth || 0;
+  card.append(h("p", { class: "sub", style: "margin:2px 0 6px" }, `Expected loss ${fmtMoney(inc.expected_loss || 0)} · exposure at risk ${fmtMoney(inc.exposure || 0)} · volume ${g >= 0 ? "+" : ""}${(g * 100).toFixed(0)}%`));
+  const moves = (inc.moves || []).slice(0, 2).map((m) => `${m.label} ${fmt(m.value, M[m.metric]?.format)} vs ${fmt(m.baseline, M[m.metric]?.format)}`);
+  if (moves.length) card.append(h("p", { style: "margin:0" }, h("b", {}, "Moved: "), moves.join("; ") + ((inc.moves || []).length > 2 ? ` (+${inc.moves.length - 2} more)` : "")));
+  // where it concentrates: the most specific drill column (they run broad to specific, e.g. region,
+  // shop, employee) whose top value holds at least 30% of the increase, with the broadest one beside it.
+  // A column with one value (the only channel of a product) says nothing, so it is skipped.
+  const hits = [];
+  for (const d of inc.drill || []) if ((d.top || []).length > 1) {
+    const x = d.top.filter((x) => x.delta > 0 && x.share_of_increase >= 0.3).sort((p, q) => q.share_of_increase - p.share_of_increase)[0];
+    if (x) hits.push({ d, x });
   }
-  for (const c of inc.clusters || []) if (c.clusters) where.append(h("li", {}, `${c.clusters} shared ${c.column} clusters, ${c.applications} applications (largest ${c.largest})` + (c.fraud_signal_rate !== null && c.fraud_signal_rate !== undefined ? `, ${fmt(c.fraud_signal_rate, "pct")} suspicious or confirmed` : "")));
-  const tr = (inc.triggers || []).filter((t) => t.delta > 0).slice(0, 3);
-  if (tr.length) where.append(h("li", {}, "Triggers up: " + tr.map((t) => `${t.trigger} ${t.current} vs ${t.baseline_avg.toFixed(1)}/wk`).join(", ")));
-  if (!where.children.length) where.append(h("li", { class: "sub" }, "No single shop, employee or cluster stands out."));
-  cols.append(h("div", {}, h("b", {}, "Where it concentrates"), where));
-  card.append(cols);
+  const pc = (x) => `${(x.share_of_increase * 100).toFixed(0)}%`;
+  const fine = hits[hits.length - 1], broad = hits.length > 1 ? hits[0] : null;
+  const cl = (inc.clusters || []).filter((c) => c.clusters).map((c) => `${c.clusters} shared-${String(c.column).toLowerCase().replace(/_/g, " ")} clusters`);
+  const where = fine ? `mostly ${fine.d.column} ${fine.x.value} (${pc(fine.x)} of the increase)` + (broad ? `, in ${broad.d.column} ${broad.x.value} (${pc(broad.x)})` : "") : "spread out, no single shop or employee";
+  card.append(h("p", { style: "margin:2px 0 0" }, h("b", {}, "Where: "), [where, ...cl].join("; ")));
+  card.append(h("p", { class: "sub", style: "margin:6px 0 0" }, uw ? "Next: ask underwriting whether a rule changed around the dates in Underwriting." : "Next: pick from the playbook (blacklist, block shop full or 50%, sanction employee, block accounts) and approve."));
+  // everything else behind one link
+  const det = h("div", {});
+  det.append(h("b", {}, "What moved"), h("ul", {}, (inc.moves || []).map((m) => h("li", {}, `${m.label}: ${fmt(m.value, M[m.metric]?.format)} vs ${fmt(m.baseline, M[m.metric]?.format)}`))));
+  const wl = h("ul", {});
+  for (const d of (inc.drill || []).filter((d) => (d.top || []).length > 1)) for (const x of d.top.filter((x) => x.delta > 0 && x.share_of_increase >= 0.3).slice(0, 2)) {
+    const hist = x.history ? Object.entries(x.history).filter(([, v]) => v && v !== "None").map(([k, v]) => `${k} ${v}`).join(", ") : "";
+    wl.append(h("li", {}, `${d.column} ${x.value}: ${(x.share_of_increase * 100).toFixed(0)}% of the increase`, hist ? h("span", { class: "sub" }, ` · history: ${hist}`) : null));
+  }
+  for (const c of inc.clusters || []) if (c.clusters) wl.append(h("li", {}, `${c.clusters} shared ${c.column} clusters, ${c.applications} applications (largest ${c.largest})` + (c.fraud_signal_rate !== null && c.fraud_signal_rate !== undefined ? `, ${fmt(c.fraud_signal_rate, "pct")} suspicious or confirmed` : "")));
+  const trg = (inc.triggers || []).filter((x) => x.delta > 0).slice(0, 3);
+  if (trg.length) wl.append(h("li", {}, "Triggers up: " + trg.map((x) => `${x.trigger} ${x.current} vs ${x.baseline_avg.toFixed(1)}/wk`).join(", ")));
+  if (wl.children.length) det.append(h("b", {}, "Where it concentrates"), wl);
   const evd = inc.evidence || {};
   const lines = [...(evd.strategy || []).map((x) => "Underwriting: " + x), ...(evd.fraud || []).map((x) => "Fraud: " + x), ...(evd.terms_moved || []).map((x) => "Terms: " + x)];
-  if (lines.length) card.append(h("details", {}, h("summary", {}, "Why this cause"), h("ul", {}, lines.map((l) => h("li", { class: "sub" }, l)))));
-  card.append(h("p", { class: "sub", style: "margin:6px 0 0" }, uw ? "Next step: ask underwriting whether a rule changed around the dates in section 4." : "Next step: choose from the playbook (blacklist, block shop full or 50%, sanction employee, block accounts) and approve."));
-  if ((inc.segments || []).length > 1) card.append(h("p", { class: "sub", style: "margin:4px 0 0" }, "Also covers: " + inc.segments.slice(1).join("; ")));
+  if (lines.length) det.append(h("b", {}, "Why this cause"), h("ul", {}, lines.map((l) => h("li", { class: "sub" }, l))));
+  if ((inc.segments || []).length > 1) det.append(h("p", { class: "sub" }, "Also covers: " + inc.segments.slice(1).join("; ")));
+  card.append(h("details", { style: "margin-top:4px" }, h("summary", {}, "Details"), det));
   return card;
 }
 // one metric's weekly line, with the baseline weeks shaded and the report week in red
