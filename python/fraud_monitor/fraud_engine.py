@@ -286,9 +286,12 @@ def check_config(cfg: dict) -> tuple[dict, list[str], list[str]]:
         notes.append("Underwriting changes: approved population uses " + ", ".join(bad_conds(s.get("approved_where"))) + ", not declared, so PSI covers applicants only.")
         s["approved_where"] = []
     dim_names = [d["name"] for d in cfg["dimensions"]]
-    if s.get("dimension") and s["dimension"] not in dim_names:
-        notes.append(f"Underwriting changes: segment level '{s['dimension']}' does not exist, so '{dim_names[0] if dim_names else ''}' is used.")
-        s["dimension"] = ""
+    levels = strategy_levels(cfg, all_names=True)
+    off_lv = [x for x in levels if x not in dim_names]
+    if off_lv:
+        notes.append("Underwriting changes: segment level " + ", ".join(off_lv) + " is off, so it is not checked.")
+    s["dimensions"] = [x for x in levels if x in dim_names] or dim_names[:1]
+    s.pop("dimension", None)
     drop = [x for x in s.get("step_metrics", []) or [] if not is_metric(x)]
     if drop:
         notes.append("Underwriting changes: step metrics " + ", ".join(drop) + " are off and are skipped.")
@@ -944,7 +947,10 @@ def psi_table(df: DataFrame, cfg: dict, report_week, seg_cols: list[str]) -> pd.
     bucket = F.lit(0)
     for i, e in enumerate(edges):
         bucket = F.when(F.col(score) > e, F.lit(i + 1)).otherwise(bucket)
-    sub = (df.where(((F.col("WEEK") >= F.lit(base_start)) & (F.col("WEEK") <= F.lit(rw))) & F.col(score).isNotNull())
+    seg_ok = F.lit(True)
+    for c in seg_cols:   # no "nan" segment for rows without a value (e.g. a model on cash loans)
+        seg_ok = seg_ok & F.col(c).isNotNull()
+    sub = (df.where(((F.col("WEEK") >= F.lit(base_start)) & (F.col("WEEK") <= F.lit(rw))) & F.col(score).isNotNull() & seg_ok)
              .withColumn("__period", F.when(F.col("WEEK") == F.lit(rw), "current").otherwise("reference"))
              .withColumn("__bucket", bucket))
     pops = [("applicants", F.lit(True))]
@@ -973,39 +979,99 @@ def psi_table(df: DataFrame, cfg: dict, report_week, seg_cols: list[str]) -> pd.
     return t
 
 
-def change_log(long: pd.DataFrame, cfg: dict, report_week, dim_name: str) -> pd.DataFrame:
-    """Inferred change log: for each step metric and segment, the week with the
-    biggest jump between the 2 weeks before and the 2 weeks from that date."""
+def strategy_levels(cfg: dict, all_names: bool = False) -> list:
+    """Segment levels the underwriting check runs on: strategy.dimensions (a list), or the older
+    single strategy.dimension. Defaults to the first segment level."""
+    s = cfg.get("strategy", {}) or {}
+    lv = s.get("dimensions")
+    if isinstance(lv, str):
+        lv = [lv]
+    if not lv:
+        lv = [s["dimension"]] if s.get("dimension") else []
+    names = [d["name"] for d in cfg.get("dimensions", [])]
+    lv = [x for x in lv if x]
+    if all_names:
+        return lv
+    return [x for x in lv if x in names] or names[:1]
+
+
+def _small_segments(long: pd.DataFrame, cfg: dict, dim_name: str, report_week) -> set:
+    """Segments under the minimum volume in the report week: too small to log steps or score shifts."""
+    a = cfg.get("alerts", {})
+    vm, mv = a.get("volume_metric"), float(a.get("min_volume", 0) or 0)
+    if not vm or not mv:
+        return set()
+    v = long[(long["dimension"] == dim_name) & (long["metric"] == vm) & (long["WEEK"] == report_week)]
+    big = set(v.loc[v["value"] >= mv, "segment"])
+    return set(long.loc[long["dimension"] == dim_name, "segment"]) - big
+
+
+def change_log(long: pd.DataFrame, cfg: dict, report_week, dim_name: str, metrics: list | None = None) -> pd.DataFrame:
+    """Inferred change log: for each step metric and segment, the week with the biggest jump
+    between the weeks before and the weeks from that date, if the jump is real:
+    - a rate (ratio shown as %) uses the applications behind each side, like monitoring
+      (binomial z of the two windows' pooled rates, at least strategy.step_z, default 3);
+    - anything else must beat the series' own week-to-week wobble by the same z."""
     s = cfg.get("strategy", {})
     step_metrics = list(s.get("step_metrics", []) or [])
     for lv in s.get("levers", []) or []:
         step_metrics += [f"lever_{lv['name']}_mean", f"lever_{lv['name']}_edge_share"]
     thr = float(s.get("step_threshold_pct", 0.1))
     win = int(s.get("step_window_weeks", 2))
+    z_min = float(s.get("step_z", 3))
+    mdef = {m["id"]: m for m in (metrics or [])}
     out = []
-    sub = long[(long["dimension"] == dim_name) & (long["metric"].isin(step_metrics)) & (long["WEEK"] <= report_week)]
-    for (seg, met), g in sub.groupby(["segment", "metric"]):
-        g = g.dropna(subset=["value"]).sort_values("WEEK").reset_index(drop=True)
-        best = None
-        for i in range(win, len(g) - win + 1):
-            before = g.loc[i - win:i - 1, "value"].mean()
-            after = g.loc[i:i + win - 1, "value"].mean()
-            if before == 0 or pd.isna(before):
+    lv_long = long[(long["dimension"] == dim_name) & (long["WEEK"] <= report_week)]
+    small = _small_segments(long, cfg, dim_name, report_week)
+    if small:
+        lv_long = lv_long[~lv_long["segment"].isin(small)]
+    vals = lv_long.pivot_table(index=["segment", "WEEK"], columns="metric", values="value", aggfunc="first")
+    for met in [m for m in step_metrics if m in vals.columns]:
+        md = mdef.get(met, {})
+        den_id = md.get("denominator") if md.get("agg") == "ratio" and md.get("format") == "pct" else None
+        num_id = md.get("numerator") if den_id else None
+        for seg, g in vals.groupby(level="segment"):
+            g = g.droplevel("segment").sort_index()
+            v = g[met].dropna()
+            if len(v) <= win:
                 continue
-            rel = (after - before) / _abs(before)
-            if best is None or _abs(rel) > _abs(best[1]):
-                best = (g.loc[i, "WEEK"], rel, before, after)
-        # also test a step in the last weeks (fewer than win weeks after)
-        if len(g) > win:
-            before = g.iloc[:-1].tail(win)["value"].mean()
-            after = g.iloc[-1]["value"]
-            if before and not pd.isna(before):
+            weeks = list(v.index)
+            n = g[den_id].reindex(weeks).fillna(0).values if den_id in g.columns else None
+            k = g[num_id].reindex(weeks).fillna(0).values if num_id in g.columns else None
+            x = v.values
+            moves = pd.Series(x).diff().abs().dropna()
+            sd = 1.4826 * float(moves.median()) / math.sqrt(2) if len(moves) >= 3 else 0.0
+
+            def z_of(i0, i1, j0, j1):
+                """z of the step between weeks [i0, i1) and [j0, j1)."""
+                if n is not None and k is not None:
+                    n1, n2 = n[i0:i1].sum(), n[j0:j1].sum()
+                    if n1 <= 0 or n2 <= 0:
+                        return 0.0
+                    p1, p2 = k[i0:i1].sum() / n1, k[j0:j1].sum() / n2
+                    p = (k[i0:i1].sum() + k[j0:j1].sum()) / (n1 + n2)
+                    se = math.sqrt(_max(p * (1 - p), 1e-12) * (1 / n1 + 1 / n2))
+                    return _abs(p2 - p1) / se
+                if not sd:
+                    return float("inf")
+                return _abs(x[j0:j1].mean() - x[i0:i1].mean()) / (sd * math.sqrt(1 / (i1 - i0) + 1 / (j1 - j0)))
+
+            best = None
+            cands = [(i - win, i, i, i + win) for i in range(win, len(x) - win + 1)] + [(len(x) - 1 - win, len(x) - 1, len(x) - 1, len(x))]
+            for i0, i1, j0, j1 in cands:
+                if i0 < 0:
+                    continue
+                before, after = float(x[i0:i1].mean()), float(x[j0:j1].mean())
+                if before == 0 or pd.isna(before):
+                    continue
                 rel = (after - before) / _abs(before)
+                if _abs(rel) < thr or z_of(i0, i1, j0, j1) < z_min:
+                    continue
                 if best is None or _abs(rel) > _abs(best[1]):
-                    best = (g.iloc[-1]["WEEK"], rel, before, after)
-        if best and _abs(best[1]) >= thr:
-            out.append({"segment": seg, "metric": met, "change_week": best[0].strftime("%Y-%m-%d"),
-                        "before": float(best[2]), "after": float(best[3]), "change_pct": float(best[1])})
+                    best = (weeks[j0], rel, before, after)
+            if best:
+                out.append({"dimension": dim_name, "segment": seg, "metric": met, "change_week": pd.Timestamp(best[0]).strftime("%Y-%m-%d"),
+                            "before": best[2], "after": best[3], "change_pct": best[1]})
     return pd.DataFrame(out)
 
 
@@ -1716,10 +1782,20 @@ def _run(cfg, spark, out_path, history_path, df, sample_path, review, clock) -> 
 
     clock.start("strategy")
     s = cfg.get("strategy", {})
-    sdim_name = s.get("dimension") or first_dim
-    sdim = next((d for d in cfg["dimensions"] if d["name"] == sdim_name), cfg["dimensions"][0])
-    psi = psi_table(data, cfg, report_week, sdim.get("columns", []))
-    clog = change_log(long, cfg, report_week, sdim["name"])
+    psis, clogs = [], []
+    min_vol = float(cfg["alerts"].get("min_volume", 0) or 0)
+    for lv in strategy_levels(cfg):
+        sdim = next(d for d in cfg["dimensions"] if d["name"] == lv)
+        p_ = psi_table(data, cfg, report_week, sdim.get("columns", []))
+        if not p_.empty:
+            p_ = p_[p_["n_current"] >= min_vol] if min_vol else p_
+            p_.insert(0, "dimension", lv)
+            psis.append(p_)
+        c_ = change_log(long, cfg, report_week, lv, metrics)
+        if not c_.empty:
+            clogs.append(c_)
+    psi = pd.concat(psis, ignore_index=True) if psis else pd.DataFrame()
+    clog = pd.concat(clogs, ignore_index=True) if clogs else pd.DataFrame()
     clock.done(f"underwriting changes: {len(clog)} steps logged")
 
     clock.start("investigate")

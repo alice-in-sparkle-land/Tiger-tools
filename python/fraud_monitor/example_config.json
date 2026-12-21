@@ -8,6 +8,7 @@
   "APP_ID": "app_id",
   "APP_DATE": "app_dt",
   "PRODUCT": "prod_cd",
+  "PRODUCT_MODEL": "goods_model",
   "CHANNEL": "channel",
   "REGION": "region",
   "DISTRICT": "district",
@@ -124,6 +125,13 @@
    "columns": [
     "PRODUCT",
     "CHANNEL"
+   ]
+  },
+  {
+   "name": "Product x Model",
+   "columns": [
+    "PRODUCT",
+    "PRODUCT_MODEL"
    ]
   },
   {
@@ -430,7 +438,6 @@
   "min_events": 5
  },
  "strategy": {
-  "dimension": "Product",
   "score_column": "SCORE",
   "approved_where": [
    {
@@ -485,6 +492,10 @@
      }
     ]
    }
+  ],
+  "dimensions": [
+   "Product",
+   "Product x Model"
   ]
  },
  "investigation": {

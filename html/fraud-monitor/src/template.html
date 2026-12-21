@@ -169,7 +169,7 @@ function emptyConfig() {
     dimensions: [{ name: "Product", columns: ["PRODUCT"] }], metrics: [
       { id: "apps", label: "Applications", agg: "count", where: [], format: "int", alert: "none" }],
     alerts: { red_pct: 0.5, amber_pct: 0.15, watch_ratio: 0.7, volume_metric: "apps", min_volume: 30, z_red: 3, z_amber: 2, min_events: 5 },
-    strategy: { dimension: "Product", score_column: "SCORE", approved_where: [], psi_bins: 10, psi_moderate: 0.1, psi_major: 0.25, step_metrics: [], step_threshold_pct: 0.1, step_window_weeks: 2, default_lag_weeks: 6, levers: [] },
+    strategy: { dimensions: ["Product"], score_column: "SCORE", approved_where: [], psi_bins: 10, psi_moderate: 0.1, psi_major: 0.25, step_metrics: [], step_threshold_pct: 0.1, step_window_weeks: 2, default_lag_weeks: 6, levers: [] },
     investigation: { statuses: ["red"], max_segments: 15, drill_columns: [], top_n: 5, cluster_columns: [], cluster_min_count: 3, fraud_flag_column: "", fraud_signal_metrics: [], merge_on: [], history_columns: {}, sample_id_column: "", sample_size: 0, sample_rank_column: "", sample_where: [] },
     actions: [], incidents: { exposure_metric: "", likelihood_metric: "", contained_weeks: 2, close_weeks: 6 },
     report: { top_incidents: 3, headline_metrics: [], trend_dimensions: ["Product"], capacity_metrics: [] }
@@ -179,6 +179,11 @@ function normalise(c) {
   const d = emptyConfig();
   const out = Object.assign(d, c || {});
   for (const k of ["time", "alerts", "strategy", "investigation", "incidents", "report", "triggers", "source"]) out[k] = Object.assign(emptyConfig()[k], (c || {})[k] || {});
+  // older configs name one underwriting level in strategy.dimension
+  const sd = (c || {}).strategy?.dimension;
+  if (sd && !((c || {}).strategy?.dimensions || []).length) out.strategy.dimensions = [sd];
+  if (typeof out.strategy.dimensions === "string") out.strategy.dimensions = [out.strategy.dimensions];
+  delete out.strategy.dimension;
   return out;
 }
 
@@ -514,7 +519,7 @@ function drawStrategy(s) {
   const st = cfg.strategy;
   s.append(h("p", { class: "help" }, "Underwriting doesn't announce its changes, so the engine infers them: score mix shift (PSI) for applicants and approved customers, and step changes in chosen metrics and product terms. Product terms (levers) are watched as an average and as the share of loans sitting at the edge, such as the minimum down payment or the maximum limit."));
   s.append(h("div", { class: "grid" },
-    field("Check at segment level", sel(st, "dimension", cfg.dimensions.map((d) => d.name))),
+    field("Check at segment levels", chips(st.dimensions = st.dimensions || [], cfg.dimensions.map((d) => d.name)), "one or more, e.g. Product and Product × Model"),
     field("Score column", sel(st, "score_column", columnsKnown())),
     field("PSI bins", inp(st, "psi_bins", { type: "number" })),
     field("PSI moderate from", inp(st, "psi_moderate", { type: "number", step: "any" })),
@@ -689,7 +694,11 @@ function resolveConfig(src) {
   if (s.score_column && !ok(s.score_column)) { notes.push(`Underwriting changes: score column ${s.score_column} not declared, so the score mix check (PSI) is skipped.`); s.score_column = ""; }
   if (badConds(s.approved_where).length) { notes.push(`Underwriting changes: approved population uses ${badConds(s.approved_where).join(", ")}, not declared, so PSI covers applicants only.`); s.approved_where = []; }
   const dimNames = c.dimensions.map((d) => d.name);
-  if (s.dimension && !dimNames.includes(s.dimension)) { notes.push(`Underwriting changes: segment level ${s.dimension} is off, so ${dimNames[0] || ""} is used.`); s.dimension = ""; }
+  const lv = (s.dimensions || []).filter(Boolean);
+  const offLv = lv.filter((x) => !dimNames.includes(x));
+  if (offLv.length) notes.push(`Underwriting changes: segment level ${offLv.join(", ")} is off, so it is not checked.`);
+  s.dimensions = lv.filter((x) => dimNames.includes(x));
+  if (!s.dimensions.length) s.dimensions = dimNames.slice(0, 1);
   const keepM = (arr, label) => { const drop = (arr || []).filter((x) => !isM(x)); if (drop.length) notes.push(`${label} ${drop.join(", ")} are off and are skipped.`); return (arr || []).filter(isM); };
   s.step_metrics = keepM(s.step_metrics, "Underwriting changes: step metrics");
   const iv = c.investigation;
@@ -926,16 +935,16 @@ function renderReport() {
     h("p", { class: "help" }, "Steps in approval, loan terms and score mix found in the data. Take the dates to underwriting as specific questions."));
   const cl = R.change_log || [];
   if (cl.length) {
-    uw.append(h("div", { class: "scroll" }, h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Segment"), h("th", {}, "What moved"), h("th", {}, "Week of"), h("th", { class: "num" }, "Before"), h("th", { class: "num" }, "After"), h("th", { class: "num" }, "Change"))),
+    uw.append(h("div", { class: "scroll" }, h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Segment level"), h("th", {}, "Segment"), h("th", {}, "What moved"), h("th", {}, "Week of"), h("th", { class: "num" }, "Before"), h("th", { class: "num" }, "After"), h("th", { class: "num" }, "Change"))),
       h("tbody", {}, cl.sort((a, b) => b.change_week.localeCompare(a.change_week)).map((c) => {
         const m = M[c.metric]; const f = m?.format || "num";
-        return h("tr", {}, h("td", {}, c.segment.replace(/^[^=]+=/, "")), h("td", {}, m?.label || c.metric), h("td", {}, c.change_week), h("td", { class: "num" }, fmt(c.before, f)), h("td", { class: "num" }, fmt(c.after, f)), h("td", { class: "num" }, (c.change_pct >= 0 ? "+" : "") + (c.change_pct * 100).toFixed(0) + "%"));
+        return h("tr", {}, h("td", {}, c.dimension || ""), h("td", {}, c.segment.replace(/(^|\| )[^=|]+=/g, "$1")), h("td", {}, m?.label || c.metric), h("td", {}, c.change_week), h("td", { class: "num" }, fmt(c.before, f)), h("td", { class: "num" }, fmt(c.after, f)), h("td", { class: "num" }, (c.change_pct >= 0 ? "+" : "") + (c.change_pct * 100).toFixed(0) + "%"));
       })))));
   } else uw.append(h("p", {}, "No step changes found."));
   const psi = (R.psi || []).filter((p) => p.level !== "stable");
   uw.append(h("p", { class: "sub", style: "margin-top:10px" }, psi.length ? "Score mix shifts this week:" : "Score mix is stable for every segment this week (PSI under the moderate line)."));
-  if (psi.length) uw.append(h("div", { class: "scroll" }, h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Segment"), h("th", {}, "Population"), h("th", { class: "num" }, "PSI"), h("th", {}, "Level"))),
-    h("tbody", {}, psi.map((p) => h("tr", {}, h("td", {}, p.segment.replace(/^[^=]+=/, "")), h("td", {}, p.population), h("td", { class: "num" }, p.psi.toFixed(2)), h("td", {}, pill(p.level === "major" ? "red" : "amber"))))))));
+  if (psi.length) uw.append(h("div", { class: "scroll" }, h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Segment level"), h("th", {}, "Segment"), h("th", {}, "Population"), h("th", { class: "num" }, "PSI"), h("th", {}, "Shift"))),
+    h("tbody", {}, psi.map((p) => h("tr", {}, h("td", {}, p.dimension || ""), h("td", {}, p.segment.replace(/(^|\| )[^=|]+=/g, "$1")), h("td", {}, p.population), h("td", { class: "num" }, p.psi.toFixed(2)), h("td", {}, pill(p.level === "major" ? "red" : "amber"))))))));
   rep.append(uw);
 
   // actions

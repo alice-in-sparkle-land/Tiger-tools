@@ -8,7 +8,9 @@ Planted on purpose so you can see the tool pick them up:
   2. An unannounced underwriting relax on cash loan from 30 Nov:
      low-score approvals jump, FPD0 rises a couple of weeks later.
   3. A revolving loan limit relax from 16 Nov: more customers at the maximum limit.
-  4. Past actions: shop S005 fully blocked on 19 Oct (fraud stops, some moves to
+  4. One phone model, "iPhone 18 Pro Max Burgundy", approved more easily from 23 Nov
+     (consumer durable only): an underwriting change on one model, not the whole product.
+  5. Past actions: shop S005 fully blocked on 19 Oct (fraud stops, some moves to
      neighbour S006), shop S011 blocked at random 50% on 9 Nov, employee E0050
      given a yellow card.
 
@@ -21,6 +23,8 @@ import numpy as np
 import pandas as pd
 
 rng = np.random.default_rng(7)
+MODELS = ["iPhone 18 Pro Max", "iPhone 18 Pro Max Burgundy", "Galaxy S27", "Other phone", "Laptop", "TV"]
+MODEL_P = [0.12, 0.10, 0.13, 0.25, 0.2, 0.2]
 START = date(2026, 9, 14)
 WEEKS = 13
 rows = []
@@ -47,7 +51,7 @@ def triggers_for(fraud, base_rate=0.04):
     return names
 
 def add(day, product, channel, district, shop, emp, score, approved, amount, dp, limit,
-        fraud, phone=None, device=None):
+        fraud, phone=None, device=None, model=None):
     global app_no
     app_no += 1
     p_fpd0 = 0.65 if fraud else max(0.004, 0.09 - score / 1000 * 0.1)
@@ -67,6 +71,7 @@ def add(day, product, channel, district, shop, emp, score, approved, amount, dp,
         "outstanding": round(amount * (0.95 if approved else 0), -4),
         "fpd0": fpd0 if approved else None, "fpd30": fpd30, "fpd60": fpd60,
         "trg_list": ",".join(trg), "inv_sent": sent, "inv_suspicious": susp, "inv_confirmed": conf,
+        "goods_model": model,
         "phone": phone or f"09{rng.integers(10**7, 10**8)}", "device_id": device or f"DV{rng.integers(10**8, 10**9)}",
     })
 
@@ -80,7 +85,10 @@ for w in range(WEEKS):
             if shop == "S005" and day >= date(2026, 10, 19):
                 continue                       # fully blocked
             score = rng.normal(600, 70)
-            approved = score > 520 and rng.random() < 0.85
+            model = str(rng.choice(MODELS, p=MODEL_P))
+            # planted: approval relaxed for one phone model only, from 23 Nov
+            cut = 460 if (model == "iPhone 18 Pro Max Burgundy" and day >= date(2026, 11, 23)) else 520
+            approved = score > cut and rng.random() < 0.85
             fraud = False
             if shop == "S005" and day < date(2026, 10, 19) and rng.random() < 0.25:
                 fraud, approved = True, True
@@ -88,7 +96,7 @@ for w in range(WEEKS):
                 approved = False               # random 50% block
             dp = float(rng.choice([0.1, 0.2, 0.3, 0.4], p=[0.25, 0.35, 0.25, 0.15]))
             add(day, "CD", "Shop", district_of[shop], shop, rng.choice(emps_of[shop]), score, approved,
-                rng.normal(12e6, 3e6), dp, None, fraud)
+                rng.normal(12e6, 3e6), dp, None, fraud, model=model)
         # displacement: S005's fraud moves to neighbour S006 after the block
         if day >= date(2026, 10, 19):
             for _ in range(rng.poisson(4)):

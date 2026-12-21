@@ -27,6 +27,13 @@ The requirements doc (purpose, each step's inputs, what it does and produces, co
 
 ## Change log
 
+### 2026-12-21: underwriting check on several levels (e.g. per phone model)
+
+- **Asked:** a second product column (phone model) — answered: add it in Columns and a "Product × Model" segment level, no code change. Then: "How to see underwriting change on that new column too?" → make the underwriting check take several levels → "Yeah."
+- **Built:** `strategy.dimensions` (list; the old single `strategy.dimension` still works and is migrated by the page). PSI and the change log run on each level and carry a `dimension` field; the report shows a "Segment level" column. Segments under the minimum volume are skipped, and PSI skips rows with no value for the level (no "nan" model on cash loans).
+- **Found while testing:** at model level the change log logged chance jumps (down payment share ±20–30% on Galaxy, Laptop, TV...), one of which made a "possible underwriting change" incident. A wobble rule (median weekly move) could not separate the planted step from noise with 13 weeks (z 2.0: 2 false; z 2.5: missed the real one). Now a rate's step is weighed by the applications behind each side (binomial z of the pooled windows, `strategy.step_z` default 3); other metrics keep the wobble rule.
+- **Checked:** dummy data gained `goods_model` with "iPhone 18 Pro Max Burgundy" approved more easily from 23 Nov. The change log now holds exactly the planted steps: CL approval 30 Nov, RL limit 16 Nov, Burgundy approval 23 Nov; no model-level noise. Added to `test_dummy_run.py`. Both tests pass; page checks pass at 360px.
+
 ### 2026-12-21: fold the green, open a segment in place
 
 - **Asked:** "Can we collapse the green? And make the segment clickable? Like showing appendix when we saw that segment, not scrolling down for the trend?" Restated: greens fold into one line (and watch-only rows on the watch list); clicking a segment anywhere opens a panel in place with its trend, its metrics vs baseline and its history; the engine keeps weekly series for red/amber segments at any level so shops have a trend. → "Ok".

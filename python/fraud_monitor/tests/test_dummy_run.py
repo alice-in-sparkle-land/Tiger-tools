@@ -31,7 +31,10 @@ assert r["report_week"] == "2026-12-07", r["report_week"]
 assert causes.get("PRODUCT=CD") == "Likely fraud attack", causes
 assert causes.get("PRODUCT=CL") == "Likely underwriting change", causes
 assert any(c["segment"] == "PRODUCT=RL" and c["change_week"] == "2026-11-16" for c in r["change_log"]), r["change_log"]
-print("weekly run: OK")
+model_steps = [(c["segment"], c["metric"], c["change_week"]) for c in r["change_log"] if c.get("dimension") == "Product x Model"]
+assert model_steps == [("PRODUCT=CD | PRODUCT_MODEL=iPhone 18 Pro Max Burgundy", "approval_rate", "2026-11-23")], model_steps
+assert not any("nan" in p["segment"] for p in r["psi"]), "no segment for rows without a model"
+print("weekly run: OK (incl. the planted change on one phone model, and no noise steps)")
 
 old = ns["run"]("example_config.json", spark, report_week="2026-12-02")
 assert old["report_week"] == "2026-11-30" and old["review_mode"], old["report_week"]
