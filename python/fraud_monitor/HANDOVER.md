@@ -27,6 +27,12 @@ The requirements doc (purpose, each step's inputs, what it does and produces, co
 
 ## Change log
 
+### 2026-12-21: search in the report appendix
+
+- **Asked:** "A search by typing in appendix too." Restated: a search box in the appendix that filters as you type across flagged segments, other incidents, metric definitions, skipped parts, and the trend explorer's pickers. → "Yes please".
+- **Built:** search box at the top of the appendix (hidden when printing). Every typed word must appear in a row; each section shows "(n of total)", opens when it has matches and hides when it has none; "No match." when nothing fits. The trend explorer's segment and metric pickers narrow to matches and switch to the first match. Page only; the engine is unchanged.
+- **Checked:** on the dummy-data example: `S017` → 1 row, `fpd0` → 8 rows in two sections, `shop red` → 3, `zzz` → no match, clearing restores everything; no sideways scroll at 360px. The trend explorer only holds the report's trend levels (Product by default), so a shop like S017 shows in the flagged list but has no trend line.
+
 ### 2026-12-21: how long a run will take
 
 - **Asked:** "When it runs, I want you try to run something to estimate how long it takes for all, got me?" Agreed plan: a trial before the real work prints an estimate, each step prints how long is left, and an estimate-only option. → "Yup".

@@ -951,7 +951,11 @@ function renderReport() {
 
   // appendix
   const app = h("section", { class: "card", id: "r-appendix" }, h("h2", {}, "Appendix"));
-  app.append(trendExplorer(M));
+  const search = h("input", { type: "search", placeholder: "Search the appendix: a shop, an employee, a metric…", "aria-label": "Search the appendix", style: "width:100%;margin:4px 0 6px" });
+  const searchMsg = h("div", { class: "sub", "aria-live": "polite" });
+  app.append(h("div", { class: "noprint" }, search, searchMsg));
+  const te = trendExplorer(M);
+  app.append(te);
   if (incs.length > topN) { const d = h("details", {}, h("summary", {}, `Other incidents (${incs.length - topN})`)); incs.slice(topN).forEach((inc, i) => d.append(incidentCard(inc, i + topN, M))); app.append(d); }
   const flagged = segStat.filter((s) => s.status === "red" || s.status === "amber");
   app.append(h("details", {}, h("summary", {}, `All flagged segments (${flagged.length})`), h("div", { class: "scroll" }, h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Level"), h("th", {}, "Segment"), h("th", {}, "Status"), h("th", {}, "Metrics"))),
@@ -962,6 +966,29 @@ function renderReport() {
   app.append(h("details", {}, h("summary", {}, "Thresholds"), h("p", {}, `Red at ${fmt(t.red_pct, "pct")} change and z ≥ ${t.z_red ?? 3}; amber at ${fmt(t.amber_pct, "pct")} and z ≥ ${t.z_amber ?? 2}; at least ${t.min_events ?? 5} cases behind a rate; segments under ${t.min_volume} ${M[t.volume_metric]?.label?.toLowerCase() || "volume"} skipped. Each segment is compared with its own last ${R.baseline_weeks} weeks.`)));
   const skipped = R.config_summary?.skipped || [];
   if (skipped.length) app.append(h("details", {}, h("summary", {}, `Skipped this run (${skipped.length})`), h("ul", {}, skipped.map((x) => h("li", { class: "sub" }, x)))));
+  // search: every word typed must appear in a row; sections open on matches, others hide
+  const parts = [...app.querySelectorAll(":scope > details")].map((d) => {
+    const sum = d.querySelector("summary");
+    return { d, sum, label: sum.textContent.replace(/ \(\d+\)$/, ""), items: [...d.querySelectorAll("tbody tr, .inc, li")] };
+  });
+  const applySearch = () => {
+    const words = search.value.toLowerCase().split(/\s+/).filter(Boolean);
+    const hit = (el) => { const s = el.textContent.toLowerCase(); return words.every((w) => s.includes(w)); };
+    let total = 0;
+    for (const p of parts) {
+      if (!words.length) { p.items.forEach((x) => (x.hidden = false)); p.d.hidden = false; p.sum.textContent = p.items.length ? `${p.label} (${p.items.length})` : p.label; continue; }
+      let n = 0;
+      if (p.items.length) for (const x of p.items) { const ok = hit(x); x.hidden = !ok; if (ok) n++; }
+      else n = hit(p.d) ? 1 : 0;
+      total += n;
+      p.d.hidden = n === 0;
+      p.d.open = n > 0;
+      p.sum.textContent = p.items.length ? `${p.label} (${n} of ${p.items.length})` : p.label;
+    }
+    const segHits = te.filter(words);
+    searchMsg.textContent = !words.length ? "" : total || segHits ? `${total} matching row${total === 1 ? "" : "s"}` + (segHits ? `; ${segHits} segment${segHits === 1 ? "" : "s"} in the trend explorer` : "") : "No match.";
+  };
+  search.addEventListener("input", applySearch);
   rep.append(app);
   v.append(rep);
 }
@@ -1039,7 +1066,21 @@ function trendExplorer(M) {
     ov.addEventListener("pointermove", mv); ov.addEventListener("pointerdown", mv); ov.addEventListener("pointerleave", () => tip.classList.add("hidden"));
     box.append(svg, tip);
   };
-  wrap.append(h("h3", { style: "font-size:13px;margin:4px 0" }, "Trend explorer"), h("div", { class: "row" }, sel(st, "seg", segs, { blank: false, onchange: draw }), sel(st, "met", mets, { blank: false, onchange: draw })), box);
+  const segSel = sel(st, "seg", segs, { blank: false, onchange: draw }), metSel = sel(st, "met", mets, { blank: false, onchange: draw });
+  wrap.append(h("h3", { style: "font-size:13px;margin:4px 0" }, "Trend explorer"), h("div", { class: "row" }, segSel, metSel), box);
+  // narrow the pickers to what the appendix search matches (a word that names a metric narrows metrics)
+  wrap.filter = (words) => {
+    const show = (selEl, key) => {
+      const opts = [...selEl.options];
+      const match = (o) => { const s = (o.value + " " + o.textContent).toLowerCase(); return words.every((w) => s.includes(w)); };
+      const any = words.length && opts.some(match);
+      opts.forEach((o) => { o.hidden = !!any && !match(o); o.disabled = o.hidden; });
+      if (any && !match(selEl.selectedOptions[0])) { const first = opts.find(match); selEl.value = first.value; st[key] = first.value; draw(); }
+      return any ? opts.filter(match).length : 0;
+    };
+    show(metSel, "met");
+    return show(segSel, "seg");
+  };
   requestAnimationFrame(draw);
   window.addEventListener("resize", () => { if (!$("#viewRep").classList.contains("hidden")) draw(); });
   return wrap;
