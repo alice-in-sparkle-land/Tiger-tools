@@ -27,6 +27,18 @@ The requirements doc (purpose, each step's inputs, what it does and produces, co
 
 ## Change log
 
+### 2026-12-22: FPD30 alarms (matured week, pooled weeks)
+
+- **Asked:** "how to also have the alarm of fpd? I think I may set the threshold incorrect… Assuming fpd30pct is 0.5% suggest me to have it for all the fpd%". I suggested thresholds (Ignore moves ≈ 0.25 × usual rate; amber 0.2, red 0.5) and offered judging a rate over the last 4 weeks pooled so shops can alert → "Yeah".
+- **Found while building:** FPD30 could never alert. `apply_maturity` blanks the young weeks, and evaluation only looked at the report week, so `fpd30_rate` was always "no_data" (17 of 17 segments in the example).
+- **Built:**
+  - `_windowed()` in evaluate: a metric with `maturity_days` is judged on its latest matured week; with `pool_weeks` N > 1, on its last N matured weeks pooled (Σ numerator / Σ denominator), against the `baseline_weeks` before them pooled the same way. z uses the loans behind the window; volume and min_events use the window's loans and cases. `as_of` column ("YYYY-MM-DD to YYYY-MM-DD") on every evaluation row (empty for report-week metrics) and on incident moves.
+  - Investigation: report-week drivers are drilled first; when only matured/pooled drivers are red, the drill runs over the same window (per-week averages), and `drill_weeks` is kept on the finding and incident.
+  - Load: `lookback_weeks` is widened to maturity weeks + pool + baseline when needed.
+  - Page: "Judge over last N weeks" field per alerting metric; "wks MM-DD to MM-DD" beside matured/pooled values (portfolio, segment panel, watch list, incident Moved and Where lines).
+  - Tests: FPD30 at Product level is never "no_data"; with pool_weeks 4, shop S006 is red and the Central drill-down points to S006 over the same weeks.
+- **Not changed:** the example config keeps `pool_weeks` unset (1), so the example report stays as before apart from FPD30 now being judged.
+
 ### 2026-12-22: score mix heatmap, block history on incident cards
 
 - **Asked:** "Can i see the matrix of psi bin share over time for each segment?" then "go ahead with psi bin". Also: "previously i saw the report has the block information, like shop A has block type ... on ... but i didn't saw that here."

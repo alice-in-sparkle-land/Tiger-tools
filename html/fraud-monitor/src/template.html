@@ -501,7 +501,8 @@ function drawMetrics(s) {
         g.append(field("Red at change of (override)", inp(m, "red_pct", { type: "number", step: "any", ph: "default " + cfg.alerts.red_pct })));
         g.append(field("Amber at change of (override)", inp(m, "amber_pct", { type: "number", step: "any", ph: "default " + cfg.alerts.amber_pct })));
       }
-      g.append(field("Needs days to mature", inp(m, "maturity_days", { type: "number", min: 0, ph: "e.g. 45 for FPD30" }), "Recent weeks are left blank"));
+      g.append(field("Needs days to mature", inp(m, "maturity_days", { type: "number", min: 0, ph: "e.g. 45 for FPD30" }), "Judged on the latest matured week, not the report week"));
+      if (m.alert && m.alert !== "none") g.append(field("Judge over last N weeks", inp(m, "pool_weeks", { type: "number", min: 1, ph: "1 = one week; e.g. 4" }), "Pooled, so shops have enough loans behind a rare rate like FPD30"));
       body.append(g);
       if (!["ratio", "diff"].includes(m.agg)) {
         m.where = m.where || [];
@@ -861,6 +862,8 @@ function fmt(v, f) {
   if (f === "num") return Math.abs(v) >= 1e4 ? fmtMoney(v) : v.toFixed(2);
   return Math.round(v).toLocaleString("en-US");
 }
+// the weeks a matured or pooled metric was judged on, e.g. "wks 09-28 to 10-25"
+function asOf(e) { return e && e.as_of ? h("div", { class: "sub" }, "wks " + e.as_of.replace(/\d{4}-/g, "")) : null; }
 function fmtChange(ev, m) {
   if (!ev || ev.change_abs === null || ev.change_abs === undefined) return "";
   if (m?.format === "pct") { const pp = ev.change_abs * 100; return (pp >= 0 ? "+" : "") + pp.toFixed(1) + " pp"; }
@@ -914,7 +917,7 @@ function renderReport() {
       const e = getEv(topDim, seg, m);
       const ch = fmtChange(e, M[m]);
       const bad = e && ["red", "amber"].includes(e.status);
-      tr.append(h("td", { class: "num" }, fmt(e?.value, M[m].format), h("div", { class: "sub " + (bad ? "up-bad" : "") }, ch ? ch + " vs " + fmt(e?.baseline, M[m].format) : "")));
+      tr.append(h("td", { class: "num" }, fmt(e?.value, M[m].format), h("div", { class: "sub " + (bad ? "up-bad" : "") }, ch ? ch + " vs " + fmt(e?.baseline, M[m].format) : ""), asOf(e)));
     }
     tr.append(h("td", { class: "sub" }, drivers.map((d) => M[d]?.label || d).join(", ")));
     tb.append(tr);
@@ -986,7 +989,7 @@ function renderReport() {
     .sort((a, b) => (b.z || 0) - (a.z || 0)).slice(0, 12);
   rep.append(h("section", { class: "card", id: "r-watch" }, h("h2", {}, "6. Watch list"), h("p", { class: "help" }, "Moved, but not past the red line."),
     watch.length ? h("div", { class: "scroll" }, h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Segment"), h("th", {}, "Metric"), h("th", { class: "num" }, "Now"), h("th", { class: "num" }, "Baseline"), h("th", { class: "num" }, "Change"), h("th", {}, "Status"))),
-      (() => { const body = h("tbody", {}, watch.map((e) => h("tr", { "data-status": e.status }, h("td", {}, segLink(e.segment, e.dimension, e.segment, e.metric)), h("td", {}, M[e.metric]?.label || e.metric), h("td", { class: "num" }, fmt(e.value, M[e.metric]?.format)), h("td", { class: "num" }, fmt(e.baseline, M[e.metric]?.format)), h("td", { class: "num" }, fmtChange(e, M[e.metric])), h("td", {}, pill(e.status)))));
+      (() => { const body = h("tbody", {}, watch.map((e) => h("tr", { "data-status": e.status }, h("td", {}, segLink(e.segment, e.dimension, e.segment, e.metric)), h("td", {}, M[e.metric]?.label || e.metric, asOf(e)), h("td", { class: "num" }, fmt(e.value, M[e.metric]?.format)), h("td", { class: "num" }, fmt(e.baseline, M[e.metric]?.format)), h("td", { class: "num" }, fmtChange(e, M[e.metric])), h("td", {}, pill(e.status)))));
         const wr = [...body.querySelectorAll('tr[data-status="watch"]')];
         if (wr.length && wr.length < body.children.length) { body.append(foldRow(wr, `${wr.length} more on watch`, 6)); wr.forEach((r) => body.append(r)); }
         return body; })())) : h("p", {}, "Nothing on the watch list.")));
@@ -1066,7 +1069,8 @@ function incidentCard(inc, i, M) {
   card.append(h("h3", { style: "margin-top:6px" }, `${i + 1}. `, segLink(inc.key.replace(/ \| /g, " · "), dimOf, inc.key, inc.moves?.[0]?.metric)));
   const g = inc.growth || 0;
   card.append(h("p", { class: "sub", style: "margin:2px 0 6px" }, `Expected loss ${fmtMoney(inc.expected_loss || 0)} · exposure at risk ${fmtMoney(inc.exposure || 0)} · volume ${g >= 0 ? "+" : ""}${(g * 100).toFixed(0)}%`));
-  const moves = (inc.moves || []).slice(0, 2).map((m) => `${m.label} ${fmt(m.value, M[m.metric]?.format)} vs ${fmt(m.baseline, M[m.metric]?.format)}`);
+  const wks = (m) => m.as_of ? ` (wks ${m.as_of.replace(/\d{4}-/g, "")})` : "";
+  const moves = (inc.moves || []).slice(0, 2).map((m) => `${m.label} ${fmt(m.value, M[m.metric]?.format)} vs ${fmt(m.baseline, M[m.metric]?.format)}${wks(m)}`);
   if (moves.length) card.append(h("p", { style: "margin:0" }, h("b", {}, "Moved: "), moves.join("; ") + ((inc.moves || []).length > 2 ? ` (+${inc.moves.length - 2} more)` : "")));
   // where it concentrates: the most specific drill column (they run broad to specific, e.g. region,
   // shop, employee) whose top value holds at least 30% of the increase, with the broadest one beside it.
@@ -1080,7 +1084,7 @@ function incidentCard(inc, i, M) {
   const fine = hits[hits.length - 1], broad = hits.length > 1 ? hits[0] : null;
   const cl = (inc.clusters || []).filter((c) => c.clusters).map((c) => `${c.clusters} shared-${String(c.column).toLowerCase().replace(/_/g, " ")} clusters`);
   const where = fine ? `mostly ${fine.d.column} ${fine.x.value} (${pc(fine.x)} of the increase)` + (broad ? `, in ${broad.d.column} ${broad.x.value} (${pc(broad.x)})` : "") : "spread out, no single shop or employee";
-  card.append(h("p", { style: "margin:2px 0 0" }, h("b", {}, "Where: "), [where, ...cl].join("; ")));
+  card.append(h("p", { style: "margin:2px 0 0" }, h("b", {}, "Where: "), [where + (inc.drill_weeks && fine ? ` (wks ${inc.drill_weeks.replace(/\d{4}-/g, "")})` : ""), ...cl].join("; ")));
   // past blocks / sanctions of the shops and staff named in the drill-down, so they are seen without opening Details
   const histLines = [];
   let histChecked = false;
@@ -1096,7 +1100,7 @@ function incidentCard(inc, i, M) {
   card.append(h("p", { class: "sub", style: "margin:6px 0 0" }, uw ? "Next: ask underwriting whether a rule changed around the dates in Underwriting." : "Next: pick from the playbook (blacklist, block shop full or 50%, sanction employee, block accounts) and approve."));
   // everything else behind one link
   const det = h("div", {});
-  det.append(h("b", {}, "What moved"), h("ul", {}, (inc.moves || []).map((m) => h("li", {}, `${m.label}: ${fmt(m.value, M[m.metric]?.format)} vs ${fmt(m.baseline, M[m.metric]?.format)}`))));
+  det.append(h("b", {}, "What moved"), h("ul", {}, (inc.moves || []).map((m) => h("li", {}, `${m.label}: ${fmt(m.value, M[m.metric]?.format)} vs ${fmt(m.baseline, M[m.metric]?.format)}${wks(m)}`))));
   const wl = h("ul", {});
   for (const d of (inc.drill || []).filter((d) => (d.top || []).length > 1)) for (const x of d.top.filter((x) => x.delta > 0 && x.share_of_increase >= 0.3).slice(0, 2)) {
     const hist = x.history ? Object.entries(x.history).filter(([, v]) => v && v !== "None").map(([k, v]) => `${k} ${v}`).join(", ") : "";
@@ -1222,7 +1226,7 @@ function segPanel(dim, seg, focus) {
   const rows = (R.evaluation || []).filter((e) => e.dimension === dim && e.segment === seg && M[e.metric] && !M[e.metric].hidden && e.value !== null)
     .sort((a, b) => (STATUS_ORDER[b.status] ?? -1) - (STATUS_ORDER[a.status] ?? -1));
   if (rows.length) {
-    const body = h("tbody", {}, rows.map((e) => h("tr", { "data-status": e.status }, h("td", {}, M[e.metric].label), h("td", { class: "num" }, fmt(e.value, M[e.metric].format)), h("td", { class: "num" }, fmt(e.baseline, M[e.metric].format)), h("td", { class: "num" }, fmtChange(e, M[e.metric])), h("td", {}, e.status === "info" ? "" : pill(e.status)))));
+    const body = h("tbody", {}, rows.map((e) => h("tr", { "data-status": e.status }, h("td", {}, M[e.metric].label, asOf(e)), h("td", { class: "num" }, fmt(e.value, M[e.metric].format)), h("td", { class: "num" }, fmt(e.baseline, M[e.metric].format)), h("td", { class: "num" }, fmtChange(e, M[e.metric])), h("td", {}, e.status === "info" ? "" : pill(e.status)))));
     const info = [...body.querySelectorAll('tr[data-status="info"]')];
     if (info.length && info.length < body.children.length) { body.append(foldRow(info, `${info.length} more (counts and amounts)`, 5)); info.forEach((r) => body.append(r)); }
     panel.append(h("div", { class: "scroll" }, h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Metric"), h("th", { class: "num" }, "This week"), h("th", { class: "num" }, "Baseline"), h("th", { class: "num" }, "Change"), h("th", {}, "Status"))), body)));

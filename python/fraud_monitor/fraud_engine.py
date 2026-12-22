@@ -603,6 +603,12 @@ def prepare(df: DataFrame, cfg: dict) -> tuple[DataFrame, list[str], dict]:
         df = df.withColumn("WEEK", F.date_trunc("week", F.col("__date")).cast("date"))
     lb = t.get("lookback_weeks")
     if lb:
+        # matured / pooled metrics need their own window plus a baseline before it
+        nb_ = int(t.get("baseline_weeks", 4))
+        need = [math.ceil((int(m.get("maturity_days") or 0) + 6) / 7) + _max(1, int(m.get("pool_weeks") or 1)) + nb_
+                for m in cfg.get("metrics", []) if m.get("maturity_days") or int(m.get("pool_weeks") or 1) > 1]
+        if need and _max(need) > int(lb):
+            lb = _max(need)
         # the window counts back from the chosen report week, or from the latest week in the data.
         # Weeks after a past report week are kept, so FPD30/FPD60 maturity is judged on today's data.
         anchor = _week_start(t["report_week"], t.get("week_start", "monday")).date() if t.get("report_week") else df.agg(F.max("WEEK")).collect()[0][0]
@@ -805,6 +811,61 @@ def pick_report_week(pdf_all: pd.DataFrame, cfg: dict, max_date) -> pd.Timestamp
     return last
 
 
+def _windowed(long: pd.DataFrame, metrics: list[dict], report_week, nb: int) -> pd.DataFrame:
+    """Metrics that are not judged on the report week alone:
+    - maturity_days (FPD30, FPD60...): the report week is too young, so the latest matured week is used;
+    - pool_weeks N > 1: the last N matured weeks pooled (sum of numerator / sum of denominator),
+      so small segments such as shops have enough loans behind the rate.
+    The baseline is the nb weeks just before that window, pooled the same way.
+    Returns one row per segment and metric with value, baseline, n (loans behind the window),
+    events (cases behind it) and as_of (the window's dates)."""
+    keys = ["dimension", "segment"]
+    rw = pd.Timestamp(report_week)
+    out = []
+    for m in metrics:
+        k = _max(1, int(m.get("pool_weeks") or 1))
+        if not m.get("maturity_days") and k <= 1:
+            continue
+        mid = m["id"]
+        sub = long[(long["metric"] == mid) & (long["WEEK"] <= rw)]
+        ok = sub.loc[sub["value"].notna(), "WEEK"]
+        if ok.empty:
+            continue
+        end = pd.Timestamp(ok.max())
+        start = end - pd.Timedelta(weeks=k - 1)
+        bstart = start - pd.Timedelta(weeks=nb)
+        as_of = f"{start:%Y-%m-%d} to {end + pd.Timedelta(days=6):%Y-%m-%d}"
+        num, den = m.get("numerator"), m.get("denominator")
+        if m.get("agg") == "ratio" and num and den and {num, den} <= set(long["metric"].unique()):
+            L = long[long["metric"].isin([num, den]) & (long["WEEK"] >= bstart) & (long["WEEK"] <= end)]
+            wk = L.pivot_table(index=keys + ["WEEK"], columns="metric", values="value", aggfunc="sum").reset_index()
+            if num not in wk or den not in wk:
+                continue
+            curw, basew = wk[wk["WEEK"] >= start], wk[wk["WEEK"] < start]
+            c = curw.groupby(keys)[[num, den]].sum(min_count=1)
+            b = basew.groupby(keys)[[num, den]].sum(min_count=1)
+            with np.errstate(divide="ignore", invalid="ignore"):
+                basew = basew.assign(__r=basew[num] / basew[den].where(basew[den] > 0))
+            bsd = basew.groupby(keys)["__r"].agg(baseline_sd="std", weeks_in_baseline="count")
+            r = c.join(b, how="outer", lsuffix="_c", rsuffix="_b").join(bsd, how="left")
+            with np.errstate(divide="ignore", invalid="ignore"):
+                r["value"] = r[num + "_c"] / r[den + "_c"].where(r[den + "_c"] > 0)
+                r["baseline"] = r[num + "_b"] / r[den + "_b"].where(r[den + "_b"] > 0)
+            r["n"], r["events"], r["n_base"] = r[den + "_c"], r[num + "_c"], r[den + "_b"] / nb
+            r = r[["value", "baseline", "baseline_sd", "weeks_in_baseline", "n", "events", "n_base"]].reset_index()
+        else:
+            S = long[(long["metric"] == mid) & (long["WEEK"] >= bstart) & (long["WEEK"] <= end) & long["value"].notna()]
+            c = S[S["WEEK"] >= start].groupby(keys)["value"].mean().rename("value")
+            b = S[S["WEEK"] < start].groupby(keys)["value"].agg(baseline="mean", baseline_sd="std", weeks_in_baseline="count")
+            r = pd.concat([c, b], axis=1).reset_index()
+            r["n"] = r["events"] = r["n_base"] = np.nan
+        r["metric"], r["as_of"] = mid, as_of
+        out.append(r)
+    if not out:
+        return pd.DataFrame()
+    return pd.concat(out, ignore_index=True)
+
+
 def evaluate(long: pd.DataFrame, metrics: list[dict], cfg: dict, report_week: pd.Timestamp) -> pd.DataFrame:
     """For the report week: value, baseline, change and status per segment and metric.
     Whole-table pandas operations, so thousands of segments x dozens of metrics stay fast."""
@@ -822,6 +883,22 @@ def evaluate(long: pd.DataFrame, metrics: list[dict], cfg: dict, report_week: pd
     hist = hist.sort_values("WEEK").groupby(keys, sort=False).tail(nb)
     hs = hist.groupby(keys, sort=False)["value"].agg(baseline="mean", baseline_sd="std", weeks_in_baseline="count").reset_index()
     ev = base_keys.merge(cur, on=keys, how="left").merge(hs, on=keys, how="left")
+    # matured / pooled metrics: replace the report-week numbers with their own window
+    W = _windowed(long, metrics, report_week, nb)
+    ev["as_of"] = None
+    ev["n_win"] = np.nan
+    ev["events_win"] = np.nan
+    ev["n_base_win"] = np.nan
+    if not W.empty:
+        ev = ev.merge(W.rename(columns={"value": "w_value", "baseline": "w_baseline", "baseline_sd": "w_sd",
+                                        "weeks_in_baseline": "w_weeks", "as_of": "w_as_of", "n": "w_n",
+                                        "events": "w_events", "n_base": "w_n_base"}), on=keys, how="left")
+        hit = ev["w_as_of"].notna()
+        for a_, b_ in (("value", "w_value"), ("baseline", "w_baseline"), ("baseline_sd", "w_sd"),
+                       ("weeks_in_baseline", "w_weeks"), ("as_of", "w_as_of"), ("n_win", "w_n"),
+                       ("events_win", "w_events"), ("n_base_win", "w_n_base")):
+            ev[a_] = ev[a_].astype(object).where(~hit, ev[b_]) if a_ == "as_of" else ev[a_].where(~hit, ev[b_])
+        ev = ev.drop(columns=[c for c in ev.columns if c.startswith("w_")])
     ev["weeks_in_baseline"] = ev["weeks_in_baseline"].fillna(0).astype(int)
     v, b = ev["value"].astype(float), ev["baseline"].astype(float)
     ev["value"], ev["baseline"] = v, b
@@ -838,6 +915,8 @@ def evaluate(long: pd.DataFrame, metrics: list[dict], cfg: dict, report_week: pd
         ev = ev.merge(vol, on=["dimension", "segment"], how="left")
     else:
         ev["volume"] = np.nan
+    # a matured or pooled rate is sized by the loans behind its window, not this week's applications
+    ev["volume"] = ev["volume"].where(ev["n_win"].isna(), ev["n_win"])
 
     def per_metric(key, default=None):
         return ev["metric"].map({k: mm.get(key, default) for k, mm in mdef.items()})
@@ -861,6 +940,14 @@ def evaluate(long: pd.DataFrame, metrics: list[dict], cfg: dict, report_week: pd
     st[direction == "none"] = "info"
 
     ev["z"] = _z_scores(ev, mdef, nb)
+    # windowed rates: binomial z with the loans behind the window
+    wn = ev["n_win"].astype(float)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        fl = 0.5 / (np.maximum(ev["n_base_win"].astype(float), 1) * nb + 1)
+        p0 = np.minimum(np.maximum(ev["baseline"].astype(float), fl), 1 - fl)
+        zw = (ev["value"].astype(float) - p0) / np.sqrt(p0 * (1 - p0) / wn)
+    wz = wn.notna() & (wn > 0) & ev["baseline"].notna()
+    ev.loc[wz, "z"] = zw[wz].replace([np.inf, -np.inf], np.nan)
     z_red, z_amber = float(a.get("z_red", 3)), float(a.get("z_amber", 2))
     z = ev["z"]
     zdir = pd.Series(np.where(direction == "up", z, np.where(direction == "down", -z, z.abs())), index=ev.index)
@@ -870,6 +957,7 @@ def evaluate(long: pd.DataFrame, metrics: list[dict], cfg: dict, report_week: pd
     num_id = per_metric("numerator")
     look = ev.set_index(keys)["value"]
     num_val = pd.Series(look.reindex(pd.MultiIndex.from_arrays([ev["dimension"], ev["segment"], num_id])).values, index=ev.index)
+    num_val = num_val.where(ev["events_win"].isna(), ev["events_win"])
     few = gate & is_rate & num_val.notna() & (num_val < float(a.get("min_events", 5)))
     g = gate & ~few
     st[g & (st == "red") & (zdir < z_red)] = "amber"
@@ -878,7 +966,7 @@ def evaluate(long: pd.DataFrame, metrics: list[dict], cfg: dict, report_week: pd
     st[few] = "watch"
     ev["status"] = st
     cols = ["dimension", "segment", "metric", "value", "baseline", "baseline_sd", "change_abs", "change_pct",
-            "weeks_in_baseline", "volume", "z", "status"]
+            "weeks_in_baseline", "volume", "z", "status", "as_of"]
     return ev[cols]
 
 
@@ -1167,23 +1255,50 @@ def investigate(df: DataFrame, cfg: dict, metrics: list[dict], ev: pd.DataFrame,
         sdf = window.where(_seg_filter(seg))
         f = {"dimension": r["dimension"], "segment": seg, "status": r["status"], "drivers": r["drivers"],
              "moves": [], "drill": [], "clusters": [], "triggers": []}
+        as_of = {}
         for met in r["drivers"]:
             e = ev[(ev["dimension"] == r["dimension"]) & (ev["segment"] == seg) & (ev["metric"] == met)].iloc[0]
-            f["moves"].append({"metric": met, "label": mdef.get(met, {}).get("label", met), "value": _num(e["value"]),
-                               "baseline": _num(e["baseline"]), "change_pct": _num(e["change_pct"])})
+            mv = {"metric": met, "label": mdef.get(met, {}).get("label", met), "value": _num(e["value"]),
+                  "baseline": _num(e["baseline"]), "change_pct": _num(e["change_pct"])}
+            if isinstance(e.get("as_of"), str) and e.get("as_of"):
+                mv["as_of"] = as_of[met] = e["as_of"]
+            f["moves"].append(mv)
+        # drill on a report-week driver when there is one; a matured / pooled driver (FPD30...) is
+        # drilled over its own weeks, since the report week has not matured
+        drivers = [m for m in r["drivers"] if m not in as_of] + [m for m in r["drivers"] if m in as_of]
+        lead = drivers[0] if drivers else None
+        cur_w, base_w, sdf_d = [rw], None, sdf
+        if lead in as_of:
+            a0, a1 = [pd.Timestamp(x) for x in as_of[lead].split(" to ")]
+            w0 = a0
+            w1 = a1 - pd.Timedelta(days=6)
+            cur_w = list(pd.date_range(w0, w1, freq="7D"))
+            base_w = list(pd.date_range(w0 - pd.Timedelta(weeks=nb), w0 - pd.Timedelta(days=7), freq="7D"))
+            sdf_d = df.where((F.col("WEEK") >= F.lit(base_w[0].date())) & (F.col("WEEK") <= F.lit(w1.date()))).where(_seg_filter(seg))
+            f["drill_weeks"] = as_of[lead]
         # which metric to attribute: numerator of the first ratio driver, or the driver itself
-        drv = mdef.get(r["drivers"][0], {}) if r["drivers"] else {}
+        drv = mdef.get(lead, {}) if lead else {}
         attr = drv.get("numerator") if drv.get("agg") == "ratio" else drv.get("id")
         seg_cols = list(_seg_dict(seg).keys())
         needed = _metric_closure([attr, drv.get("id")], mdef)
         for dc in drill_cols:
             if dc in seg_cols:
                 continue
-            pdf = compute_metrics(sdf.where(F.col(dc).isNotNull()), needed, [dc])
+            pdf = compute_metrics(sdf_d.where(F.col(dc).isNotNull()), needed, [dc])
             if pdf.empty:
                 continue
-            cur = pdf[pdf["WEEK"] == rw].set_index(dc)
-            base = pdf[pdf["WEEK"] < rw].groupby(dc).mean(numeric_only=True)
+            if base_w is None:
+                cur = pdf[pdf["WEEK"] == rw].set_index(dc)
+                base = pdf[pdf["WEEK"] < rw].groupby(dc).mean(numeric_only=True)
+            else:
+                # per-week averages over the window and over the baseline before it; a ratio pooled
+                wk = pd.to_datetime(pdf["WEEK"])
+                cs = pdf[wk.isin(cur_w)].groupby(dc).sum(numeric_only=True) / len(cur_w)
+                bs = pdf[wk.isin(base_w)].groupby(dc).sum(numeric_only=True) / len(base_w)
+                if drv.get("agg") == "ratio" and drv.get("numerator") in cs and drv.get("denominator") in cs:
+                    with np.errstate(divide="ignore", invalid="ignore"):
+                        cs[drv["id"]] = cs[drv["numerator"]] / cs[drv["denominator"]].where(cs[drv["denominator"]] > 0)
+                cur, base = cs, bs
             keys = set(cur.index) | set(base.index)
             rows = []
             for k in keys:
@@ -1479,7 +1594,7 @@ def build_incidents(findings: list[dict], ev: pd.DataFrame, cfg: dict, report_we
         key = lead["segment"]
         incs.append({"key": key, "segments": [x["segment"] for x in g], "status_flag": lead["status"],
                      "cause": lead.get("cause"), "evidence": lead.get("evidence"),
-                     "moves": lead["moves"], "drill": lead["drill"], "clusters": lead["clusters"],
+                     "moves": lead["moves"], "drill": lead["drill"], "drill_weeks": lead.get("drill_weeks"), "clusters": lead["clusters"],
                      "triggers": lead["triggers"], "exposure": exposure, "likelihood": lik,
                      "growth": growth, "expected_loss": el,
                      "entities": sorted(f"{c}={v}" for x in g for c, v in x["_entities"])})
@@ -1916,7 +2031,7 @@ def _run(cfg, spark, out_path, history_path, df, sample_path, review, clock) -> 
         "data_max_date": str(max_date),
         "baseline_weeks": nb,
         "metrics": [{k: m.get(k) for k in ("id", "label", "agg", "column", "numerator", "denominator", "left", "right",
-                                           "where", "format", "alert", "maturity_days", "group", "hidden", "auto")}
+                                           "where", "format", "alert", "maturity_days", "pool_weeks", "group", "hidden", "auto")}
                     for m in metrics],
         "dimensions": cfg["dimensions"],
         "thresholds": cfg["alerts"],
