@@ -9,6 +9,8 @@
 @media (prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#171716;--panel:#212120;--fg:#ecebe7;--muted:#a3a29c;--line:#3a3936;--accent:#8db6e0;--accent-soft:#25313d;--red:#f2867c;--red-soft:#3b2220;--amber:#f0b45c;--amber-soft:#3a2d18;--green:#7cc583;--green-soft:#1f3322;--watch:#d8c46a}}
 :root[data-theme=dark]{--bg:#171716;--panel:#212120;--fg:#ecebe7;--muted:#a3a29c;--line:#3a3936;--accent:#8db6e0;--accent-soft:#25313d;--red:#f2867c;--red-soft:#3b2220;--amber:#f0b45c;--amber-soft:#3a2d18;--green:#7cc583;--green-soft:#1f3322;--watch:#d8c46a}
 *{box-sizing:border-box}
+.casebar{gap:8px;flex-wrap:wrap;align-items:center;margin:4px 0 10px}
+.casebox{float:right;font-size:12.5px;display:flex;gap:4px;align-items:center;cursor:pointer;margin-left:8px}
 .mix select{max-width:100%}
 table.mixt{border-collapse:collapse;width:100%;table-layout:fixed;font-size:11.5px;font-variant-numeric:tabular-nums}
 table.mixt th,table.mixt td{padding:3px 1px;text-align:center;border-bottom:1px solid var(--line)}
@@ -126,6 +128,7 @@ code{font-family:var(--mono);font-size:12px;background:var(--bg);padding:1px 4px
 
 <script type="application/json" id="exampleConfig">__EXAMPLE_CONFIG__</script>
 <script type="application/json" id="exampleResults">__EXAMPLE_RESULTS__</script>
+<script type="application/json" id="exampleCases">__EXAMPLE_CASES__</script>
 <script>
 "use strict";
 // ======================================================================
@@ -187,13 +190,14 @@ function emptyConfig() {
     strategy: { dimensions: ["Product"], score_column: "SCORE", approved_where: [], psi_bins: 10, psi_moderate: 0.1, psi_major: 0.25, step_metrics: [], step_threshold_pct: 0.1, step_window_weeks: 2, default_lag_weeks: 6, levers: [] },
     investigation: { statuses: ["red"], max_segments: 5, drill_columns: [], top_n: 3, cluster_columns: [], cluster_min_count: 3, fraud_flag_column: "", fraud_signal_metrics: [], merge_on: [], history_columns: {}, sample_id_column: "", sample_size: 0, sample_rank_column: "", sample_where: [] },
     actions: [], incidents: { exposure_metric: "", likelihood_metric: "", contained_weeks: 2, close_weeks: 6 },
-    report: { top_incidents: 3, headline_metrics: [], trend_dimensions: ["Product"], capacity_metrics: [] }
+    report: { top_incidents: 3, headline_metrics: [], trend_dimensions: ["Product"], capacity_metrics: [] },
+    export: { columns: [], max_rows: 500 }
   };
 }
 function normalise(c) {
   const d = emptyConfig();
   const out = Object.assign(d, c || {});
-  for (const k of ["time", "alerts", "strategy", "investigation", "incidents", "report", "triggers", "source"]) out[k] = Object.assign(emptyConfig()[k], (c || {})[k] || {});
+  for (const k of ["time", "alerts", "strategy", "investigation", "incidents", "report", "triggers", "source", "export"]) out[k] = Object.assign(emptyConfig()[k], (c || {})[k] || {});
   // older configs name one underwriting level in strategy.dimension
   const sd = (c || {}).strategy?.dimension;
   if (sd && !((c || {}).strategy?.dimensions || []).length) out.strategy.dimensions = [sd];
@@ -503,6 +507,12 @@ function drawMetrics(s) {
       }
       g.append(field("Needs days to mature", inp(m, "maturity_days", { type: "number", min: 0, ph: "e.g. 45 for FPD30" }), "Judged on the latest matured week, not the report week"));
       if (m.alert && m.alert !== "none") g.append(field("Judge over last N weeks", inp(m, "pool_weeks", { type: "number", min: 1, ph: "1 = one week; e.g. 4" }), "Pooled, so shops have enough loans behind a rare rate like FPD30"));
+      if (m.agg === "ratio" && m.alert && m.alert !== "none") {
+        g.append(field("Judge on the latest week observed at least", inp(m, "coverage_min", { type: "number", step: "any", min: 0, max: 1, ph: "e.g. 0.9 = 90%" }), "Share of loans with the outcome already seen: the denominator out of the metric below"));
+        g.append(field("Observed out of (metric)", sel(m, "coverage_of", metricIds(m.id)), "e.g. approved; checked on the whole table"));
+        g.append(field("Rising check: weeks", inp(m, "trend_weeks", { type: "number", min: 0, ph: "4; 0 = off" }), "Alert (amber) when the rate went up every week this long"));
+        g.append(field("Usual level: months", inp(m, "reference_months", { type: "number", step: "any", min: 0, ph: "3; 0 = off" }), "Last weeks pooled vs the months before them; catches a rise that went flat"));
+      }
       body.append(g);
       if (!["ratio", "diff"].includes(m.agg)) {
         m.where = m.where || [];
@@ -616,6 +626,12 @@ function drawIncidents(s) {
   s.append(h("div", { style: "margin-top:10px" }, h("div", { class: "sub" }, "Headline metrics on the first page:"), chips(rp.headline_metrics, metricIds())));
   s.append(h("div", { style: "margin-top:10px" }, h("div", { class: "sub" }, "Capacity line (e.g. trigger hits, sent, unchecked):"), chips(rp.capacity_metrics, metricIds())));
   s.append(h("div", { style: "margin-top:10px" }, h("div", { class: "sub" }, "Trends kept for these segment levels:"), chips(rp.trend_dimensions, cfg.dimensions.map((d) => d.name))));
+  const ex = cfg.export = cfg.export || { columns: [], max_rows: 500 };
+  ex.columns = ex.columns || [];
+  s.append(h("h3", { style: "margin-top:14px" }, "Case export for investigators"));
+  s.append(h("p", { class: "help" }, "The engine writes the applications behind each incident (its shops and staff, shared phones and devices, rising triggers) to a separate RESTRICTED file when run with cases_path. In the report, tick incidents and download one CSV. Pick the columns it carries; the incident and the reason are always first."));
+  s.append(h("div", { class: "grid" }, field("Rows per incident at most", inp(ex, "max_rows", { type: "number", min: 1, ph: "500" }))));
+  s.append(h("div", { style: "margin-top:10px" }, h("div", { class: "sub" }, "Columns in the CSV:"), chips(ex.columns, columnsKnown())));
 }
 
 // Same rules as check_config in fraud_engine.py: anything built on a column that is not declared
@@ -717,6 +733,8 @@ function resolveConfig(src) {
   if (!s.dimensions.length) s.dimensions = dimNames.slice(0, 1);
   const keepM = (arr, label) => { const drop = (arr || []).filter((x) => !isM(x)); if (drop.length) notes.push(`${label} ${drop.join(", ")} are off and are skipped.`); return (arr || []).filter(isM); };
   s.step_metrics = keepM(s.step_metrics, "Underwriting changes: step metrics");
+  for (const m of c.metrics) if (m.coverage_min && !isM(m.coverage_of)) { notes.push(`Metric ${m.id}: "observed out of" ${m.coverage_of || "(empty)"} is off, so it is judged on the report week or its maturity days.`); delete m.coverage_min; delete m.coverage_of; }
+  if (c.export) { const drop = (c.export.columns || []).filter((x) => !ok(x)); if (drop.length) notes.push(`Case export: ${drop.join(", ")} skipped (not declared).`); c.export.columns = (c.export.columns || []).filter(ok); }
   const iv = c.investigation;
   for (const [k, label] of [["drill_columns", "drill-down"], ["cluster_columns", "cluster"], ["merge_on", "merge"]]) {
     const drop = (iv[k] || []).filter((x) => !ok(x));
@@ -854,6 +872,69 @@ function drawExport(s) {
 // REPORT
 // ======================================================================
 let R = null;
+// case rows for investigators: a separate RESTRICTED file, kept in memory only (never saved in the browser)
+let CASES = null;
+const CASE_SEL = new Set();
+let caseBarRefresh = null;
+function casesFor(inc) { return CASES && CASES.report_week === R?.report_week ? (CASES.incidents || {})[inc.key] : undefined; }
+function caseBox(inc) {
+  const rows = casesFor(inc);
+  if (rows === undefined) return h("span", { class: "noprint" });
+  const n = inc.case_rows || { rows: rows.length, total: rows.length };
+  if (!rows.length) return h("div", { class: "sub noprint", style: "float:right" }, "no case rows");
+  const cb = h("input", { type: "checkbox" });
+  cb.checked = CASE_SEL.has(inc.key);
+  cb.addEventListener("change", () => { cb.checked ? CASE_SEL.add(inc.key) : CASE_SEL.delete(inc.key); caseBarRefresh && caseBarRefresh(); });
+  cb.dataset.key = inc.key;
+  return h("label", { class: "casebox noprint", title: "Include this incident's applications in the CSV" }, cb,
+    ` Export ${rows.length} rows` + (n.total > rows.length ? ` (first ${rows.length} of ${n.total})` : ""));
+}
+function caseBar(incs) {
+  const bar = h("div", { class: "row noprint casebar" });
+  const draw = () => {
+    bar.replaceChildren();
+    if (!CASES) {
+      bar.append(h("span", { class: "sub" }, "To send case rows to investigators, open the case file the engine writes next to the results (…cases_RESTRICTED.json)."),
+        h("button", { class: "btn small", onclick: () => pickFile((j) => loadCases(j)) }, "Open case file"));
+      return;
+    }
+    if (CASES.report_week !== R.report_week) {
+      bar.append(h("span", { class: "sub up-bad" }, `The case file is for the week of ${CASES.report_week}, the report for ${R.report_week}. Open the matching case file.`),
+        h("button", { class: "btn small", onclick: () => pickFile((j) => loadCases(j)) }, "Open case file"));
+      return;
+    }
+    const withRows = incs.filter((x) => (casesFor(x) || []).length);
+    const n = [...CASE_SEL].reduce((a, k) => a + ((CASES.incidents || {})[k] || []).length, 0);
+    bar.append(
+      h("button", { class: "btn small", onclick: () => { withRows.filter((x) => x.status_flag === "red" || /fraud/i.test(x.cause || "")).forEach((x) => CASE_SEL.add(x.key)); syncBoxes(); } }, "Select all red"),
+      h("button", { class: "btn small", onclick: () => { CASE_SEL.clear(); syncBoxes(); } }, "Clear"),
+      h("button", { class: "btn small primary", disabled: n ? null : "", onclick: exportCases }, `Export CSV (${n} rows)`),
+      h("span", { class: "sub" }, `${CASE_SEL.size} of ${withRows.length} incidents selected`));
+  };
+  const syncBoxes = () => { document.querySelectorAll(".casebox input").forEach((c) => { c.checked = CASE_SEL.has(c.dataset.key); }); draw(); };
+  caseBarRefresh = draw;
+  draw();
+  return bar;
+}
+function loadCases(j) {
+  if (j?.kind !== "fraud_monitor_cases") { alert("That is not a case file (it should end in cases_RESTRICTED.json)."); return; }
+  CASES = j; CASE_SEL.clear();
+  const keep = R?.report?.tab; renderReport(); setStatus("Case file loaded (kept in memory only)");
+}
+function exportCases() {
+  const cols = CASES.columns || [];
+  const q = (v) => { if (v === null || v === undefined) return ""; const t = String(v); return /[",\n\r;]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t; };
+  const lines = [cols.join(",")];
+  for (const inc of R.incidents || []) {
+    if (!CASE_SEL.has(inc.key)) continue;
+    const label = inc.key.replace(/(^|\| )[^=|]+=/g, "$1").replace(/ \| /g, " · ");
+    for (const r of (CASES.incidents || {})[inc.key] || []) lines.push(cols.map((c) => q(c === "INCIDENT" ? label : r[c])).join(","));
+  }
+  const blob = new Blob(["\ufeff" + lines.join("\r\n")], { type: "text/csv;charset=utf-8" });
+  const a = h("a", { href: URL.createObjectURL(blob), download: `fraud_cases_${R.report_week}.csv` });
+  document.body.append(a); a.click(); a.remove();
+  setStatus(`Exported ${lines.length - 1} rows`);
+}
 const fmtMoney = (v) => { const a = Math.abs(v); if (a >= 1e9) return (v / 1e9).toFixed(1) + "B"; if (a >= 1e6) return (v / 1e6).toFixed(1) + "M"; if (a >= 1e3) return (v / 1e3).toFixed(0) + "K"; return v.toFixed(0); };
 function fmt(v, f) {
   if (v === null || v === undefined || Number.isNaN(v)) return "—";
@@ -863,7 +944,15 @@ function fmt(v, f) {
   return Math.round(v).toLocaleString("en-US");
 }
 // the weeks a matured or pooled metric was judged on, e.g. "wks 09-28 to 10-25"
-function asOf(e) { return e && e.as_of ? h("div", { class: "sub" }, "wks " + e.as_of.replace(/\d{4}-/g, "")) : null; }
+// the weeks a matured / observed / pooled metric was judged on, plus why it alerted beyond the weekly check
+// (full = the whole reason, else a short tag for narrow table cells)
+function asOf(e, full = true) {
+  if (!e) return null;
+  const out = [];
+  if (e.as_of) out.push(h("div", { class: "sub" }, "wks " + e.as_of.replace(/\d{4}-/g, "")));
+  for (const r of e.reasons || []) out.push(h("div", { class: "sub up-bad" }, full ? r : (/rising|falling/.test(r) ? "↗ rising every week" : "↑ above usual level")));
+  return out.length ? h("div", {}, out) : null;
+}
 function fmtChange(ev, m) {
   if (!ev || ev.change_abs === null || ev.change_abs === undefined) return "";
   if (m?.format === "pct") { const pp = ev.change_abs * 100; return (pp >= 0 ? "+" : "") + pp.toFixed(1) + " pp"; }
@@ -877,8 +966,8 @@ function renderReport() {
   const v = $("#viewRep");
   v.replaceChildren();
   const bar = h("div", { class: "row noprint", style: "margin-bottom:12px" },
-    h("button", { class: "btn primary", onclick: () => pickFile((j, n) => { R = j; store("fraudtool.results.name", n); renderReport(); setStatus("Results loaded: " + n); }) }, "Open results file"),
-    h("button", { class: "btn", onclick: () => { R = JSON.parse($("#exampleResults").textContent); renderReport(); } }, "Show dummy-data example"),
+    h("button", { class: "btn primary", onclick: () => pickFile((j, n) => { if (j?.kind === "fraud_monitor_cases") { if (R) loadCases(j); else alert("Open the results file first, then the case file."); return; } R = j; CASE_SEL.clear(); store("fraudtool.results.name", n); renderReport(); setStatus("Results loaded: " + n); }) }, "Open results file"),
+    h("button", { class: "btn", onclick: () => { R = JSON.parse($("#exampleResults").textContent); CASES = JSON.parse($("#exampleCases").textContent || "null"); CASE_SEL.clear(); renderReport(); } }, "Show dummy-data example"),
     h("button", { class: "btn", onclick: () => window.print() }, "Print / PDF"));
   v.append(bar);
   if (!R) { v.append(h("section", { class: "card" }, h("p", {}, "Open the results file written by fraud_engine.run(), or look at the dummy-data example."))); return; }
@@ -917,7 +1006,7 @@ function renderReport() {
       const e = getEv(topDim, seg, m);
       const ch = fmtChange(e, M[m]);
       const bad = e && ["red", "amber"].includes(e.status);
-      tr.append(h("td", { class: "num" }, fmt(e?.value, M[m].format), h("div", { class: "sub " + (bad ? "up-bad" : "") }, ch ? ch + " vs " + fmt(e?.baseline, M[m].format) : ""), asOf(e)));
+      tr.append(h("td", { class: "num" }, fmt(e?.value, M[m].format), h("div", { class: "sub " + (bad ? "up-bad" : "") }, ch ? ch + " vs " + fmt(e?.baseline, M[m].format) : ""), asOf(e, false)));
     }
     tr.append(h("td", { class: "sub" }, drivers.map((d) => M[d]?.label || d).join(", ")));
     tb.append(tr);
@@ -934,6 +1023,7 @@ function renderReport() {
   // incidents
   const incSec = h("section", { class: "card", id: "r-incidents" }, h("h2", {}, `2. Top incidents (${Math.min(topN, incs.length)} of ${incs.length})`));
   if (!incs.length) incSec.append(h("p", {}, "No flagged segments this week."));
+  else incSec.append(caseBar(incs));
   incs.slice(0, topN).forEach((inc, i) => incSec.append(incidentCard(inc, i, M)));
   if (incs.length > topN) incSec.append(h("p", { class: "sub" }, `${incs.length - topN} smaller incident(s) are in the `, h("button", { class: "seglink", type: "button", onclick: () => rep.showTab("r-appendix") }, "Appendix"), "."));
   rep.append(incSec);
@@ -1064,6 +1154,7 @@ function describeMetric(m) {
 function incidentCard(inc, i, M) {
   const uw = /underwriting/i.test(inc.cause || "") && !/fraud/i.test(inc.cause || "");
   const card = h("div", { class: "inc" + (uw ? " uw" : "") });
+  card.append(caseBox(inc));
   card.append(h("div", { class: "row" }, h("span", { class: "pill " + (uw ? "amber" : "red") }, inc.cause || "Unclear"), h("span", { class: "pill muted" }, inc.status), h("span", { class: "sub" }, "since " + inc.first_seen)));
   const dimOf = (R.segment_status || []).find((s) => s.segment === inc.key)?.dimension || R.dimensions[0].name;
   card.append(h("h3", { style: "margin-top:6px" }, `${i + 1}. `, segLink(inc.key.replace(/ \| /g, " · "), dimOf, inc.key, inc.moves?.[0]?.metric)));
@@ -1072,6 +1163,8 @@ function incidentCard(inc, i, M) {
   const wks = (m) => m.as_of ? ` (wks ${m.as_of.replace(/\d{4}-/g, "")})` : "";
   const moves = (inc.moves || []).slice(0, 2).map((m) => `${m.label} ${fmt(m.value, M[m.metric]?.format)} vs ${fmt(m.baseline, M[m.metric]?.format)}${wks(m)}`);
   if (moves.length) card.append(h("p", { style: "margin:0" }, h("b", {}, "Moved: "), moves.join("; ") + ((inc.moves || []).length > 2 ? ` (+${inc.moves.length - 2} more)` : "")));
+  const why = (inc.moves || []).flatMap((m) => m.reasons || []);
+  if (why.length) card.append(h("p", { style: "margin:2px 0 0" }, h("b", {}, "Why: "), why.join("; ")));
   // where it concentrates: the most specific drill column (they run broad to specific, e.g. region,
   // shop, employee) whose top value holds at least 30% of the increase, with the broadest one beside it.
   // A column with one value (the only channel of a product) says nothing, so it is skipped.
@@ -1324,7 +1417,7 @@ function renderHelp() {
       h("li", {}, h("b", {}, "Consolidate: "), "merge segments that are one attack, rank by expected loss, set new / ongoing / contained / closed against last week's history."),
       h("li", {}, h("b", {}, "Follow up actions: "), "before vs after each block or sanction, by type, and volume moving to neighbours.")),
     h("h2", { style: "margin-top:14px" }, "Dummy data in the example"),
-    h("p", {}, "13 weeks, three products (CD consumer durable, CL cash loan, RL revolving). Planted: a fraud ring at shop S017 from 3 Dec, a cash loan underwriting relax from 30 Nov, a revolving limit relax from 16 Nov, a full block of shop S005 on 19 Oct, a random 50% block of S011 on 9 Nov and a yellow card for E0050. All invented.")));
+    h("p", {}, "26 weeks (15 Jun to 13 Dec 2026), three products (CD consumer durable, CL cash loan, RL revolving). FPD0 is only known 35 days after the application. Planted: a fraud ring at shop S017 from 3 Dec, a cash loan underwriting relax from 30 Nov, a revolving limit relax from 16 Nov, one phone model approved more easily from 23 Nov, a full block of shop S005 on 19 Oct (its fraud moves to S006), a random 50% block of S011 on 9 Nov, a yellow card for E0050, cash loan Online FPD0 creeping up from 5 Oct then staying high, and revolving FPD0 rising every week from 12 Oct. All invented.")));
 }
 
 // ======================================================================
@@ -1341,6 +1434,7 @@ $("#tabRep").addEventListener("click", () => show("#tabRep"));
 $("#tabHelp").addEventListener("click", () => show("#tabHelp"));
 render();
 R = JSON.parse($("#exampleResults").textContent);
+CASES = JSON.parse($("#exampleCases").textContent || "null");
 show(load("fraudtool.tab") || "#tabCfg");
 </script>
 </body>

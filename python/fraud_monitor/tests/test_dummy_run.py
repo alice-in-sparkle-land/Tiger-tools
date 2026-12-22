@@ -44,6 +44,16 @@ assert not any("nan" in m["segment"] for m in r["psi_matrix"])
 # FPD30 is judged on its latest matured week, not left as "no data" in the report week
 f30 = [e for e in r["evaluation"] if e["metric"] == "fpd30_rate" and e["dimension"] == "Product"]
 assert f30 and all(e["status"] != "no_data" and e["as_of"] for e in f30), f30
+# FPD0: judged on the latest week with 90% of approved loans observed (dummy: FPD0 known after 35 days)
+assert r["observed_weeks"]["fpd0_rate"]["week"] == "2026-11-02", r["observed_weeks"]
+ev0 = {(e["segment"]): e for e in r["evaluation"] if e["metric"] == "fpd0_rate"}
+assert ev0["PRODUCT=CD"]["as_of"].startswith("2026-11-02")
+# planted 7: RL rising every week; planted 6: CL Online stepped up then flat -> above usual level, not rising
+assert any("rising 4 weeks" in x for x in ev0["PRODUCT=RL"]["reasons"]) and ev0["PRODUCT=RL"]["status"] == "red"
+cl_on = ev0["PRODUCT=CL | CHANNEL=Online"]
+assert cl_on["status"] in ("amber", "red") and any("usual level" in x for x in cl_on["reasons"]), cl_on
+assert not any("rising" in x for x in cl_on["reasons"]) and cl_on["level"]["status"] in ("amber", "red")
+print("FPD0 observed week, rising and usual level: OK")
 print("weekly run: OK (incl. the planted change on one phone model, and no noise steps)")
 
 # pooled: FPD30 over the last 4 matured weeks finds the high-FPD shop S006
@@ -53,12 +63,24 @@ for m in c["metrics"]:
     if m["id"] == "fpd30_rate":
         m["pool_weeks"] = 4
 c["investigation"]["max_segments"] = 20
-pooled = ns["run"](c, spark, out_path=None, history_path=None)
+import tempfile
+cases_file = os.path.join(tempfile.mkdtemp(), "cases_RESTRICTED.json")
+pooled = ns["run"](c, spark, out_path=None, history_path=None, cases_path=cases_file)
 s006 = [e for e in pooled["evaluation"] if e["metric"] == "fpd30_rate" and e["segment"] == "PRODUCT=CD | SHOP_ID=S006"][0]
 assert s006["status"] == "red" and s006["as_of"].count("to") == 1, s006
 cen = [f for f in pooled["findings"] if f["segment"] == "PRODUCT=CD | REGION=Central"][0]
 assert cen.get("drill_weeks") and any(d["column"] == "SHOP_ID" and d["top"][0]["value"] == "S006" for d in cen["drill"]), cen["drill"]
 print("pooled FPD30: OK (shop S006 red over 4 weeks, drill-down on the same weeks)")
+
+# case export: the ring's applications with their reasons, in a separate file; counts on the incident
+cases = _json.load(open(cases_file))
+cd = cases["incidents"]["PRODUCT=CD"]
+assert cases["kind"] == "fraud_monitor_cases" and cases["columns"][:3] == ["INCIDENT", "REASON", "APP_ID"]
+assert sum(1 for x in cd if x["SHOP_ID"] == "S017") >= 50 and all(x["REASON"] for x in cd)
+assert not any("REGION" in x["REASON"] or "CHANNEL" in x["REASON"] for x in cd), "only shops, staff, shared ids, triggers"
+inc_cd = [i for i in pooled["incidents"] if i["key"] == "PRODUCT=CD"][0]
+assert inc_cd["case_rows"]["rows"] == len(cd) <= 500
+print("case export: OK")
 
 old = ns["run"]("example_config.json", spark, report_week="2026-12-02")
 assert old["report_week"] == "2026-11-30" and old["review_mode"], old["report_week"]

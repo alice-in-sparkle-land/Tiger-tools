@@ -27,6 +27,20 @@ The requirements doc (purpose, each step's inputs, what it does and produces, co
 
 ## Change log
 
+### 2026-12-22: FPD0 on the latest well-observed week, rising / usual-level alarms, case export
+
+- **Asked:** "in the portfolio tab… FPD0 with information of this month, December. And that's not possible… FPD0 is empty… take the nearest week that have almost fully FPD0 observation… within 1 month, if the line is still increasing without decreasing, it should raise a concern too." Then: "if it goes flat, but it's still higher than the average of several months ago, you should notice too… default value of 3 months, or maybe 6 months." Then: "for the critical incident or fraud… select to export… a CSV of all those rows and send them to investigator." → "Okay for all."
+- **Questions / answers:** proposed 90% coverage (flag out of approved, whole table), rising = strictly up 4 weeks (amber), usual level = last 4 weeks pooled vs 3 months before them; 3 months default because 6 does not fit in ~6 months of data once the observation lag is counted. Export: incidents tick boxes + "Select all red", rows with a reason, cap 500, already-investigated kept with a column. All OK'd.
+- **Cause of the December value:** the dummy data had FPD0 from day one; on real data the report week has almost no observations, so FPD0 was empty.
+- **Built:**
+  - Engine: `observed_weeks()` (coverage_min / coverage_of), `_windowed()` now also returns the weekly run and the usual-level comparison; `_judge()` applies the same rules (min_abs, %, binomial z, min cases, min volume); evaluate merges the worst status and writes `reasons`, `level`, `trend`, `drill_win`; investigate drills over `drill_win`. `is_windowed`, `_trend_cfg`. Lookback widened for them.
+  - Engine: `write_cases()` + `run(cases_path=…)`, `export` config section, `_export_col` (dates as text, numbers stay numbers), `incident["case_rows"]`.
+  - Engine: change-log steps judged on up to 8 weeks before vs all weeks since (`strategy.step_before_weeks`); with 26 weeks of dummy data the old 2-vs-2 windows logged a 2-week blip on one phone model.
+  - Dummy data: 26 weeks from 15 Jun; FPD0 known after 35 days; planted CL Online FPD0 creep from 5 Oct then flat, RL FPD0 rising weekly from 12 Oct; the phone-model plant made clearer (approval cap 0.95 for that model).
+  - Example config: lookback 26; fpd0_rate coverage 0.9 of approved, trend 4, reference 3 months; fpd30_rate trend 4, reference 3; export columns.
+  - Page: metric fields (observed at least / out of / rising weeks / usual-level months); "Why" line on incident cards; reasons in the segment panel and watch list; short tags in the portfolio; Incidents tab case bar (open case file, select all red, clear, Export CSV with BOM for Excel), per-card tick box with row counts; case file kept in memory only; section 13 "Case export" settings; switch-off of undeclared export columns and an off coverage metric; example embeds dummy cases.
+  - Tests: observed week 2026-11-02, RL rising and red, CL Online above usual level and not rising; case export rows (S017, no region/channel reasons, counts match).
+
 ### 2026-12-22: FPD30 alarms (matured week, pooled weeks)
 
 - **Asked:** "how to also have the alarm of fpd? I think I may set the threshold incorrect… Assuming fpd30pct is 0.5% suggest me to have it for all the fpd%". I suggested thresholds (Ignore moves ≈ 0.25 × usual rate; amber 0.2, red 0.5) and offered judging a rate over the last 4 weeks pooled so shops can alert → "Yeah".

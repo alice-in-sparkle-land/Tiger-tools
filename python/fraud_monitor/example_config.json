@@ -1,589 +1,613 @@
 {
- "title": "Weekly fraud report (dummy data)",
- "source": {
-  "table": "dummy_applications.csv",
-  "format": "csv"
- },
- "columns": {
-  "APP_ID": "app_id",
-  "APP_DATE": "app_dt",
-  "PRODUCT": "prod_cd",
-  "PRODUCT_MODEL": "goods_model",
-  "CHANNEL": "channel",
-  "REGION": "region",
-  "DISTRICT": "district",
-  "SHOP_ID": "shop_cd",
-  "EMPLOYEE_ID": "emp_cd",
-  "SCORE": "score",
-  "DECISION": "decision",
-  "LOAN_AMOUNT": "loan_amt",
-  "DOWN_PAYMENT_PCT": "dp_pct",
-  "CREDIT_LIMIT": "credit_limit",
-  "OUTSTANDING": "outstanding",
-  "FPD0": "fpd0",
-  "FPD30": "fpd30",
-  "FPD60": "fpd60",
-  "FPD0_OBS": "fpd0_obs",
-  "FPD30_OBS": "fpd30_obs",
-  "TRIGGERS": "trg_list",
-  "INV_SENT": "inv_sent",
-  "INV_SUSPICIOUS": "inv_suspicious",
-  "INV_CONFIRMED": "inv_confirmed",
-  "PHONE": "phone",
-  "DEVICE_ID": "device_id",
-  "SHOP_BLOCK_DATE": "shop_block_dt",
-  "SHOP_BLOCK_TYPE": "shop_block_type",
-  "BLACKLIST_FLAG": "blacklist_flag",
-  "EMP_SANCTION": "emp_sanction",
-  "EMP_SANCTION_DATE": "emp_sanction_dt",
-  "ACCOUNT_BLOCKED": "acct_blocked"
- },
- "time": {
-  "date_column": "APP_DATE",
-  "week_start": "monday",
-  "baseline_weeks": 4,
-  "lookback_weeks": 13,
-  "report_week": ""
- },
- "filters": [],
- "triggers": {
-  "format": "concat",
-  "column": "TRIGGERS",
-  "separator": ",",
-  "flags": {}
- },
- "derived": [
-  {
-   "name": "APPROVED",
-   "type": "condition",
-   "where": [
+  "title": "Weekly fraud report (dummy data)",
+  "source": {
+    "table": "dummy_applications.csv",
+    "format": "csv"
+  },
+  "columns": {
+    "APP_ID": "app_id",
+    "APP_DATE": "app_dt",
+    "PRODUCT": "prod_cd",
+    "PRODUCT_MODEL": "goods_model",
+    "CHANNEL": "channel",
+    "REGION": "region",
+    "DISTRICT": "district",
+    "SHOP_ID": "shop_cd",
+    "EMPLOYEE_ID": "emp_cd",
+    "SCORE": "score",
+    "DECISION": "decision",
+    "LOAN_AMOUNT": "loan_amt",
+    "DOWN_PAYMENT_PCT": "dp_pct",
+    "CREDIT_LIMIT": "credit_limit",
+    "OUTSTANDING": "outstanding",
+    "FPD0": "fpd0",
+    "FPD30": "fpd30",
+    "FPD60": "fpd60",
+    "FPD0_OBS": "fpd0_obs",
+    "FPD30_OBS": "fpd30_obs",
+    "TRIGGERS": "trg_list",
+    "INV_SENT": "inv_sent",
+    "INV_SUSPICIOUS": "inv_suspicious",
+    "INV_CONFIRMED": "inv_confirmed",
+    "PHONE": "phone",
+    "DEVICE_ID": "device_id",
+    "SHOP_BLOCK_DATE": "shop_block_dt",
+    "SHOP_BLOCK_TYPE": "shop_block_type",
+    "BLACKLIST_FLAG": "blacklist_flag",
+    "EMP_SANCTION": "emp_sanction",
+    "EMP_SANCTION_DATE": "emp_sanction_dt",
+    "ACCOUNT_BLOCKED": "acct_blocked"
+  },
+  "time": {
+    "date_column": "APP_DATE",
+    "week_start": "monday",
+    "baseline_weeks": 4,
+    "lookback_weeks": 26,
+    "report_week": ""
+  },
+  "filters": [],
+  "triggers": {
+    "format": "concat",
+    "column": "TRIGGERS",
+    "separator": ",",
+    "flags": {}
+  },
+  "derived": [
     {
-     "column": "DECISION",
-     "op": "in",
-     "values": [
-      "APPROVED"
-     ]
-    }
-   ]
-  },
-  {
-   "name": "FRAUD_SIGNAL",
-   "type": "condition",
-   "logic": "any",
-   "where": [
-    {
-     "column": "INV_SUSPICIOUS",
-     "op": "is_true"
-    },
-    {
-     "column": "INV_CONFIRMED",
-     "op": "is_true"
-    }
-   ]
-  },
-  {
-   "name": "SHARED_PHONE",
-   "type": "shared",
-   "column": "PHONE",
-   "min_count": 3
-  },
-  {
-   "name": "SHARED_DEVICE",
-   "type": "shared",
-   "column": "DEVICE_ID",
-   "min_count": 3
-  },
-  {
-   "name": "AT_RISK",
-   "type": "condition",
-   "logic": "any",
-   "where": [
-    {
-     "column": "FPD0",
-     "op": "is_true"
-    },
-    {
-     "column": "ANY_TRIGGER",
-     "op": "is_true"
-    },
-    {
-     "column": "SHARED_PHONE",
-     "op": "is_true"
-    }
-   ]
-  }
- ],
- "dimensions": [
-  {
-   "name": "Product",
-   "columns": [
-    "PRODUCT"
-   ]
-  },
-  {
-   "name": "Product x Channel",
-   "columns": [
-    "PRODUCT",
-    "CHANNEL"
-   ]
-  },
-  {
-   "name": "Product x Model",
-   "columns": [
-    "PRODUCT",
-    "PRODUCT_MODEL"
-   ]
-  },
-  {
-   "name": "Product x Region",
-   "columns": [
-    "PRODUCT",
-    "REGION"
-   ]
-  },
-  {
-   "name": "Product x Shop",
-   "columns": [
-    "PRODUCT",
-    "SHOP_ID"
-   ]
-  }
- ],
- "metrics": [
-  {
-   "id": "apps",
-   "label": "Applications",
-   "agg": "count",
-   "where": [],
-   "format": "int",
-   "alert": "none"
-  },
-  {
-   "id": "approved",
-   "label": "Approved",
-   "agg": "count",
-   "where": [
-    {
-     "column": "APPROVED",
-     "op": "is_true"
-    }
-   ],
-   "format": "int",
-   "alert": "none"
-  },
-  {
-   "id": "approval_rate",
-   "label": "Approval rate",
-   "agg": "ratio",
-   "numerator": "approved",
-   "denominator": "apps",
-   "format": "pct",
-   "alert": "both",
-   "min_abs": 0.03,
-   "red_pct": 0.2,
-   "amber_pct": 0.08
-  },
-  {
-   "id": "fpd0_n",
-   "label": "FPD0 accounts",
-   "agg": "sum",
-   "column": "FPD0",
-   "where": [
-    {
-     "column": "APPROVED",
-     "op": "is_true"
-    }
-   ],
-   "format": "int",
-   "alert": "none"
-  },
-  {
-   "id": "fpd0_obs",
-   "label": "FPD0 observed",
-   "agg": "count",
-   "where": [
-    {
-     "column": "FPD0_OBS",
-     "op": "is_true"
-    }
-   ],
-   "format": "int",
-   "alert": "none"
-  },
-  {
-   "id": "fpd0_rate",
-   "label": "FPD0 rate",
-   "agg": "ratio",
-   "numerator": "fpd0_n",
-   "denominator": "fpd0_obs",
-   "format": "pct",
-   "alert": "up",
-   "min_abs": 0.005
-  },
-  {
-   "id": "fpd30_n",
-   "label": "FPD30 accounts",
-   "agg": "sum",
-   "column": "FPD30",
-   "where": [],
-   "format": "int",
-   "alert": "none",
-   "maturity_days": 45
-  },
-  {
-   "id": "fpd30_obs",
-   "label": "FPD30 observed",
-   "agg": "count",
-   "where": [
-    {
-     "column": "FPD30_OBS",
-     "op": "is_true"
-    }
-   ],
-   "format": "int",
-   "alert": "none",
-   "maturity_days": 45
-  },
-  {
-   "id": "fpd30_rate",
-   "label": "FPD30 rate (matured)",
-   "agg": "ratio",
-   "numerator": "fpd30_n",
-   "denominator": "fpd30_obs",
-   "format": "pct",
-   "alert": "up",
-   "min_abs": 0.005,
-   "maturity_days": 45
-  },
-  {
-   "id": "trigger_rate",
-   "label": "Trigger hit rate",
-   "agg": "ratio",
-   "numerator": "trg_any_n",
-   "denominator": "approved",
-   "format": "pct",
-   "alert": "up",
-   "min_abs": 0.01
-  },
-  {
-   "id": "inv_sent_n",
-   "label": "Sent to investigators",
-   "agg": "sum",
-   "column": "INV_SENT",
-   "where": [],
-   "format": "int",
-   "alert": "none"
-  },
-  {
-   "id": "unchecked_n",
-   "label": "Trigger hits left unchecked",
-   "agg": "diff",
-   "left": "trg_any_n",
-   "right": "inv_sent_n",
-   "format": "int",
-   "alert": "none"
-  },
-  {
-   "id": "inv_coverage",
-   "label": "Share of hits investigated",
-   "agg": "ratio",
-   "numerator": "inv_sent_n",
-   "denominator": "trg_any_n",
-   "format": "pct",
-   "alert": "down",
-   "min_abs": 0.05
-  },
-  {
-   "id": "fraud_signal_n",
-   "label": "Suspicious or confirmed",
-   "agg": "sum",
-   "column": "FRAUD_SIGNAL",
-   "where": [],
-   "format": "int",
-   "alert": "none"
-  },
-  {
-   "id": "fraud_signal_rate",
-   "label": "Suspicious or confirmed rate",
-   "agg": "ratio",
-   "numerator": "fraud_signal_n",
-   "denominator": "approved",
-   "format": "pct",
-   "alert": "up",
-   "min_abs": 0.003
-  },
-  {
-   "id": "shared_phone_n",
-   "label": "Approved on a shared phone",
-   "agg": "sum",
-   "column": "SHARED_PHONE",
-   "where": [
-    {
-     "column": "APPROVED",
-     "op": "is_true"
-    }
-   ],
-   "format": "int",
-   "alert": "none"
-  },
-  {
-   "id": "shared_phone_rate",
-   "label": "Shared phone rate",
-   "agg": "ratio",
-   "numerator": "shared_phone_n",
-   "denominator": "approved",
-   "format": "pct",
-   "alert": "up",
-   "min_abs": 0.005
-  },
-  {
-   "id": "shared_device_n",
-   "label": "Approved on a shared device",
-   "agg": "sum",
-   "column": "SHARED_DEVICE",
-   "where": [
-    {
-     "column": "APPROVED",
-     "op": "is_true"
-    }
-   ],
-   "format": "int",
-   "alert": "none"
-  },
-  {
-   "id": "shared_device_rate",
-   "label": "Shared device rate",
-   "agg": "ratio",
-   "numerator": "shared_device_n",
-   "denominator": "approved",
-   "format": "pct",
-   "alert": "up",
-   "min_abs": 0.005
-  },
-  {
-   "id": "distinct_phones",
-   "label": "Distinct phones (approved)",
-   "agg": "count_distinct",
-   "column": "PHONE",
-   "where": [
-    {
-     "column": "APPROVED",
-     "op": "is_true"
-    }
-   ],
-   "format": "int",
-   "alert": "none"
-  },
-  {
-   "id": "apps_per_phone",
-   "label": "Approved per distinct phone",
-   "agg": "ratio",
-   "numerator": "approved",
-   "denominator": "distinct_phones",
-   "format": "num",
-   "alert": "up",
-   "min_abs": 0.02
-  },
-  {
-   "id": "exposure",
-   "label": "Outstanding (VND)",
-   "agg": "sum",
-   "column": "OUTSTANDING",
-   "where": [
-    {
-     "column": "APPROVED",
-     "op": "is_true"
-    }
-   ],
-   "format": "money",
-   "alert": "none"
-  },
-  {
-   "id": "exposure_at_risk",
-   "label": "Outstanding at risk (VND)",
-   "agg": "sum",
-   "column": "OUTSTANDING",
-   "where": [
-    {
-     "column": "AT_RISK",
-     "op": "is_true"
-    }
-   ],
-   "format": "money",
-   "alert": "none"
-  },
-  {
-   "id": "avg_loan",
-   "label": "Average loan amount (VND)",
-   "agg": "mean",
-   "column": "LOAN_AMOUNT",
-   "where": [
-    {
-     "column": "APPROVED",
-     "op": "is_true"
-    }
-   ],
-   "format": "money",
-   "alert": "none"
-  }
- ],
- "alerts": {
-  "red_pct": 0.5,
-  "amber_pct": 0.15,
-  "watch_ratio": 0.7,
-  "volume_metric": "apps",
-  "min_volume": 30,
-  "z_red": 3,
-  "z_amber": 2,
-  "min_events": 5
- },
- "strategy": {
-  "score_column": "SCORE",
-  "approved_where": [
-   {
-    "column": "APPROVED",
-    "op": "is_true"
-   }
-  ],
-  "psi_bins": 10,
-  "psi_moderate": 0.1,
-  "psi_major": 0.25,
-  "step_metrics": [
-   "approval_rate",
-   "avg_loan"
-  ],
-  "step_threshold_pct": 0.1,
-  "step_window_weeks": 2,
-  "default_lag_weeks": 6,
-  "levers": [
-   {
-    "name": "CD down payment",
-    "column": "DOWN_PAYMENT_PCT",
-    "edge": "min",
-    "where": [
-     {
-      "column": "PRODUCT",
-      "op": "eq",
-      "values": [
-       "CD"
+      "name": "APPROVED",
+      "type": "condition",
+      "where": [
+        {
+          "column": "DECISION",
+          "op": "in",
+          "values": [
+            "APPROVED"
+          ]
+        }
       ]
-     },
-     {
-      "column": "APPROVED",
-      "op": "is_true"
-     }
-    ]
-   },
-   {
-    "name": "RL credit limit",
-    "column": "CREDIT_LIMIT",
-    "edge": "max",
-    "where": [
-     {
-      "column": "PRODUCT",
-      "op": "eq",
-      "values": [
-       "RL"
+    },
+    {
+      "name": "FRAUD_SIGNAL",
+      "type": "condition",
+      "logic": "any",
+      "where": [
+        {
+          "column": "INV_SUSPICIOUS",
+          "op": "is_true"
+        },
+        {
+          "column": "INV_CONFIRMED",
+          "op": "is_true"
+        }
       ]
-     },
-     {
-      "column": "APPROVED",
-      "op": "is_true"
-     }
-    ]
-   }
+    },
+    {
+      "name": "SHARED_PHONE",
+      "type": "shared",
+      "column": "PHONE",
+      "min_count": 3
+    },
+    {
+      "name": "SHARED_DEVICE",
+      "type": "shared",
+      "column": "DEVICE_ID",
+      "min_count": 3
+    },
+    {
+      "name": "AT_RISK",
+      "type": "condition",
+      "logic": "any",
+      "where": [
+        {
+          "column": "FPD0",
+          "op": "is_true"
+        },
+        {
+          "column": "ANY_TRIGGER",
+          "op": "is_true"
+        },
+        {
+          "column": "SHARED_PHONE",
+          "op": "is_true"
+        }
+      ]
+    }
   ],
   "dimensions": [
-   "Product",
-   "Product x Model"
-  ]
- },
- "investigation": {
-  "statuses": [
-   "red"
+    {
+      "name": "Product",
+      "columns": [
+        "PRODUCT"
+      ]
+    },
+    {
+      "name": "Product x Channel",
+      "columns": [
+        "PRODUCT",
+        "CHANNEL"
+      ]
+    },
+    {
+      "name": "Product x Model",
+      "columns": [
+        "PRODUCT",
+        "PRODUCT_MODEL"
+      ]
+    },
+    {
+      "name": "Product x Region",
+      "columns": [
+        "PRODUCT",
+        "REGION"
+      ]
+    },
+    {
+      "name": "Product x Shop",
+      "columns": [
+        "PRODUCT",
+        "SHOP_ID"
+      ]
+    }
   ],
-  "max_segments": 5,
-  "drill_columns": [
-   "CHANNEL",
-   "REGION",
-   "DISTRICT",
-   "SHOP_ID",
-   "EMPLOYEE_ID"
+  "metrics": [
+    {
+      "id": "apps",
+      "label": "Applications",
+      "agg": "count",
+      "where": [],
+      "format": "int",
+      "alert": "none"
+    },
+    {
+      "id": "approved",
+      "label": "Approved",
+      "agg": "count",
+      "where": [
+        {
+          "column": "APPROVED",
+          "op": "is_true"
+        }
+      ],
+      "format": "int",
+      "alert": "none"
+    },
+    {
+      "id": "approval_rate",
+      "label": "Approval rate",
+      "agg": "ratio",
+      "numerator": "approved",
+      "denominator": "apps",
+      "format": "pct",
+      "alert": "both",
+      "min_abs": 0.03,
+      "red_pct": 0.2,
+      "amber_pct": 0.08
+    },
+    {
+      "id": "fpd0_n",
+      "label": "FPD0 accounts",
+      "agg": "sum",
+      "column": "FPD0",
+      "where": [
+        {
+          "column": "APPROVED",
+          "op": "is_true"
+        }
+      ],
+      "format": "int",
+      "alert": "none"
+    },
+    {
+      "id": "fpd0_obs",
+      "label": "FPD0 observed",
+      "agg": "count",
+      "where": [
+        {
+          "column": "FPD0_OBS",
+          "op": "is_true"
+        }
+      ],
+      "format": "int",
+      "alert": "none"
+    },
+    {
+      "id": "fpd0_rate",
+      "label": "FPD0 rate",
+      "agg": "ratio",
+      "numerator": "fpd0_n",
+      "denominator": "fpd0_obs",
+      "format": "pct",
+      "alert": "up",
+      "min_abs": 0.005,
+      "coverage_of": "approved",
+      "coverage_min": 0.9,
+      "trend_weeks": 4,
+      "reference_months": 3
+    },
+    {
+      "id": "fpd30_n",
+      "label": "FPD30 accounts",
+      "agg": "sum",
+      "column": "FPD30",
+      "where": [],
+      "format": "int",
+      "alert": "none",
+      "maturity_days": 45
+    },
+    {
+      "id": "fpd30_obs",
+      "label": "FPD30 observed",
+      "agg": "count",
+      "where": [
+        {
+          "column": "FPD30_OBS",
+          "op": "is_true"
+        }
+      ],
+      "format": "int",
+      "alert": "none",
+      "maturity_days": 45
+    },
+    {
+      "id": "fpd30_rate",
+      "label": "FPD30 rate (matured)",
+      "agg": "ratio",
+      "numerator": "fpd30_n",
+      "denominator": "fpd30_obs",
+      "format": "pct",
+      "alert": "up",
+      "min_abs": 0.005,
+      "maturity_days": 45,
+      "trend_weeks": 4,
+      "reference_months": 3
+    },
+    {
+      "id": "trigger_rate",
+      "label": "Trigger hit rate",
+      "agg": "ratio",
+      "numerator": "trg_any_n",
+      "denominator": "approved",
+      "format": "pct",
+      "alert": "up",
+      "min_abs": 0.01
+    },
+    {
+      "id": "inv_sent_n",
+      "label": "Sent to investigators",
+      "agg": "sum",
+      "column": "INV_SENT",
+      "where": [],
+      "format": "int",
+      "alert": "none"
+    },
+    {
+      "id": "unchecked_n",
+      "label": "Trigger hits left unchecked",
+      "agg": "diff",
+      "left": "trg_any_n",
+      "right": "inv_sent_n",
+      "format": "int",
+      "alert": "none"
+    },
+    {
+      "id": "inv_coverage",
+      "label": "Share of hits investigated",
+      "agg": "ratio",
+      "numerator": "inv_sent_n",
+      "denominator": "trg_any_n",
+      "format": "pct",
+      "alert": "down",
+      "min_abs": 0.05
+    },
+    {
+      "id": "fraud_signal_n",
+      "label": "Suspicious or confirmed",
+      "agg": "sum",
+      "column": "FRAUD_SIGNAL",
+      "where": [],
+      "format": "int",
+      "alert": "none"
+    },
+    {
+      "id": "fraud_signal_rate",
+      "label": "Suspicious or confirmed rate",
+      "agg": "ratio",
+      "numerator": "fraud_signal_n",
+      "denominator": "approved",
+      "format": "pct",
+      "alert": "up",
+      "min_abs": 0.003
+    },
+    {
+      "id": "shared_phone_n",
+      "label": "Approved on a shared phone",
+      "agg": "sum",
+      "column": "SHARED_PHONE",
+      "where": [
+        {
+          "column": "APPROVED",
+          "op": "is_true"
+        }
+      ],
+      "format": "int",
+      "alert": "none"
+    },
+    {
+      "id": "shared_phone_rate",
+      "label": "Shared phone rate",
+      "agg": "ratio",
+      "numerator": "shared_phone_n",
+      "denominator": "approved",
+      "format": "pct",
+      "alert": "up",
+      "min_abs": 0.005
+    },
+    {
+      "id": "shared_device_n",
+      "label": "Approved on a shared device",
+      "agg": "sum",
+      "column": "SHARED_DEVICE",
+      "where": [
+        {
+          "column": "APPROVED",
+          "op": "is_true"
+        }
+      ],
+      "format": "int",
+      "alert": "none"
+    },
+    {
+      "id": "shared_device_rate",
+      "label": "Shared device rate",
+      "agg": "ratio",
+      "numerator": "shared_device_n",
+      "denominator": "approved",
+      "format": "pct",
+      "alert": "up",
+      "min_abs": 0.005
+    },
+    {
+      "id": "distinct_phones",
+      "label": "Distinct phones (approved)",
+      "agg": "count_distinct",
+      "column": "PHONE",
+      "where": [
+        {
+          "column": "APPROVED",
+          "op": "is_true"
+        }
+      ],
+      "format": "int",
+      "alert": "none"
+    },
+    {
+      "id": "apps_per_phone",
+      "label": "Approved per distinct phone",
+      "agg": "ratio",
+      "numerator": "approved",
+      "denominator": "distinct_phones",
+      "format": "num",
+      "alert": "up",
+      "min_abs": 0.02
+    },
+    {
+      "id": "exposure",
+      "label": "Outstanding (VND)",
+      "agg": "sum",
+      "column": "OUTSTANDING",
+      "where": [
+        {
+          "column": "APPROVED",
+          "op": "is_true"
+        }
+      ],
+      "format": "money",
+      "alert": "none"
+    },
+    {
+      "id": "exposure_at_risk",
+      "label": "Outstanding at risk (VND)",
+      "agg": "sum",
+      "column": "OUTSTANDING",
+      "where": [
+        {
+          "column": "AT_RISK",
+          "op": "is_true"
+        }
+      ],
+      "format": "money",
+      "alert": "none"
+    },
+    {
+      "id": "avg_loan",
+      "label": "Average loan amount (VND)",
+      "agg": "mean",
+      "column": "LOAN_AMOUNT",
+      "where": [
+        {
+          "column": "APPROVED",
+          "op": "is_true"
+        }
+      ],
+      "format": "money",
+      "alert": "none"
+    }
   ],
-  "top_n": 3,
-  "cluster_columns": [
-   "PHONE",
-   "DEVICE_ID"
-  ],
-  "cluster_min_count": 3,
-  "fraud_flag_column": "FRAUD_SIGNAL",
-  "fraud_signal_metrics": [
-   "fraud_signal_rate",
-   "shared_phone_rate",
-   "shared_device_rate",
-   "trigger_rate",
-   "apps_per_phone"
-  ],
-  "history_columns": {
-   "SHOP_ID": [
-    "SHOP_BLOCK_DATE",
-    "SHOP_BLOCK_TYPE"
-   ],
-   "EMPLOYEE_ID": [
-    "EMP_SANCTION",
-    "EMP_SANCTION_DATE"
-   ]
+  "alerts": {
+    "red_pct": 0.5,
+    "amber_pct": 0.15,
+    "watch_ratio": 0.7,
+    "volume_metric": "apps",
+    "min_volume": 30,
+    "z_red": 3,
+    "z_amber": 2,
+    "min_events": 5
   },
-  "sample_id_column": "APP_ID",
-  "sample_size": 50,
-  "sample_rank_column": "OUTSTANDING",
-  "sample_where": [
-   {
-    "column": "ANY_TRIGGER",
-    "op": "is_true"
-   }
-  ],
-  "merge_on": [
-   "SHOP_ID",
-   "EMPLOYEE_ID"
-  ]
- },
- "actions": [
-  {
-   "name": "Shop blocks",
-   "entity_column": "SHOP_ID",
-   "date_column": "SHOP_BLOCK_DATE",
-   "type_column": "SHOP_BLOCK_TYPE",
-   "metric": "fraud_signal_rate",
-   "window_weeks": 4,
-   "neighbor_column": "DISTRICT"
+  "strategy": {
+    "score_column": "SCORE",
+    "approved_where": [
+      {
+        "column": "APPROVED",
+        "op": "is_true"
+      }
+    ],
+    "psi_bins": 10,
+    "psi_moderate": 0.1,
+    "psi_major": 0.25,
+    "step_metrics": [
+      "approval_rate",
+      "avg_loan"
+    ],
+    "step_threshold_pct": 0.1,
+    "step_window_weeks": 2,
+    "default_lag_weeks": 6,
+    "levers": [
+      {
+        "name": "CD down payment",
+        "column": "DOWN_PAYMENT_PCT",
+        "edge": "min",
+        "where": [
+          {
+            "column": "PRODUCT",
+            "op": "eq",
+            "values": [
+              "CD"
+            ]
+          },
+          {
+            "column": "APPROVED",
+            "op": "is_true"
+          }
+        ]
+      },
+      {
+        "name": "RL credit limit",
+        "column": "CREDIT_LIMIT",
+        "edge": "max",
+        "where": [
+          {
+            "column": "PRODUCT",
+            "op": "eq",
+            "values": [
+              "RL"
+            ]
+          },
+          {
+            "column": "APPROVED",
+            "op": "is_true"
+          }
+        ]
+      }
+    ],
+    "dimensions": [
+      "Product",
+      "Product x Model"
+    ]
   },
-  {
-   "name": "Employee sanctions",
-   "entity_column": "EMPLOYEE_ID",
-   "date_column": "EMP_SANCTION_DATE",
-   "type_column": "EMP_SANCTION",
-   "metric": "fraud_signal_rate",
-   "window_weeks": 4
+  "investigation": {
+    "statuses": [
+      "red"
+    ],
+    "max_segments": 5,
+    "drill_columns": [
+      "CHANNEL",
+      "REGION",
+      "DISTRICT",
+      "SHOP_ID",
+      "EMPLOYEE_ID"
+    ],
+    "top_n": 3,
+    "cluster_columns": [
+      "PHONE",
+      "DEVICE_ID"
+    ],
+    "cluster_min_count": 3,
+    "fraud_flag_column": "FRAUD_SIGNAL",
+    "fraud_signal_metrics": [
+      "fraud_signal_rate",
+      "shared_phone_rate",
+      "shared_device_rate",
+      "trigger_rate",
+      "apps_per_phone"
+    ],
+    "history_columns": {
+      "SHOP_ID": [
+        "SHOP_BLOCK_DATE",
+        "SHOP_BLOCK_TYPE"
+      ],
+      "EMPLOYEE_ID": [
+        "EMP_SANCTION",
+        "EMP_SANCTION_DATE"
+      ]
+    },
+    "sample_id_column": "APP_ID",
+    "sample_size": 50,
+    "sample_rank_column": "OUTSTANDING",
+    "sample_where": [
+      {
+        "column": "ANY_TRIGGER",
+        "op": "is_true"
+      }
+    ],
+    "merge_on": [
+      "SHOP_ID",
+      "EMPLOYEE_ID"
+    ]
+  },
+  "actions": [
+    {
+      "name": "Shop blocks",
+      "entity_column": "SHOP_ID",
+      "date_column": "SHOP_BLOCK_DATE",
+      "type_column": "SHOP_BLOCK_TYPE",
+      "metric": "fraud_signal_rate",
+      "window_weeks": 4,
+      "neighbor_column": "DISTRICT"
+    },
+    {
+      "name": "Employee sanctions",
+      "entity_column": "EMPLOYEE_ID",
+      "date_column": "EMP_SANCTION_DATE",
+      "type_column": "EMP_SANCTION",
+      "metric": "fraud_signal_rate",
+      "window_weeks": 4
+    }
+  ],
+  "incidents": {
+    "exposure_metric": "exposure_at_risk",
+    "likelihood_metric": "fpd0_rate",
+    "contained_weeks": 2,
+    "close_weeks": 6
+  },
+  "report": {
+    "top_incidents": 3,
+    "headline_metrics": [
+      "approval_rate",
+      "fpd0_rate",
+      "trigger_rate",
+      "fraud_signal_rate",
+      "exposure_at_risk"
+    ],
+    "trend_dimensions": [
+      "Product"
+    ]
+  },
+  "export": {
+    "columns": [
+      "APP_ID",
+      "APP_DATE",
+      "PRODUCT",
+      "SHOP_ID",
+      "EMPLOYEE_ID",
+      "PHONE",
+      "DEVICE_ID",
+      "SCORE",
+      "DECISION",
+      "LOAN_AMOUNT",
+      "INV_SENT",
+      "INV_SUSPICIOUS",
+      "INV_CONFIRMED"
+    ],
+    "max_rows": 500
   }
- ],
- "incidents": {
-  "exposure_metric": "exposure_at_risk",
-  "likelihood_metric": "fpd0_rate",
-  "contained_weeks": 2,
-  "close_weeks": 6
- },
- "report": {
-  "top_incidents": 3,
-  "headline_metrics": [
-   "approval_rate",
-   "fpd0_rate",
-   "trigger_rate",
-   "fraud_signal_rate",
-   "exposure_at_risk"
-  ],
-  "trend_dimensions": [
-   "Product"
-  ]
- }
 }

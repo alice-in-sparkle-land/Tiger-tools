@@ -1,7 +1,8 @@
 """
 make_dummy_data.py - builds a made-up application-level table to try the tool.
 
-13 weeks (14 Sep to 13 Dec 2026), three products, one row per application.
+26 weeks (15 Jun to 13 Dec 2026), three products, one row per application.
+FPD0 is only known 35 days after the application (FPD30 after 45, FPD60 after 75).
 Planted on purpose so you can see the tool pick them up:
   1. A fraud ring at consumer durable shop S017 from 3 Dec:
      shared phones and devices, high FPD0, triggers T03 and T07 firing.
@@ -13,6 +14,9 @@ Planted on purpose so you can see the tool pick them up:
   5. Past actions: shop S005 fully blocked on 19 Oct (fraud stops, some moves to
      neighbour S006), shop S011 blocked at random 50% on 9 Nov, employee E0050
      given a yellow card.
+  6. Cash loan Online: FPD0 creeps up from 5 Oct for 4 weeks, then stays high
+     (caught by "above its usual level", not by the weekly check).
+  7. Revolving loan: FPD0 rises every week from 12 Oct (caught by "rising").
 
 All names, codes and numbers are invented.
 """
@@ -25,8 +29,8 @@ import pandas as pd
 rng = np.random.default_rng(7)
 MODELS = ["iPhone 18 Pro Max", "iPhone 18 Pro Max Burgundy", "Galaxy S27", "Other phone", "Laptop", "TV"]
 MODEL_P = [0.12, 0.10, 0.13, 0.25, 0.2, 0.2]
-START = date(2026, 9, 14)
-WEEKS = 13
+START = date(2026, 6, 15)
+WEEKS = 26
 rows = []
 app_no = 0
 
@@ -51,12 +55,12 @@ def triggers_for(fraud, base_rate=0.04):
     return names
 
 def add(day, product, channel, district, shop, emp, score, approved, amount, dp, limit,
-        fraud, phone=None, device=None, model=None):
+        fraud, phone=None, device=None, model=None, fpd0_extra=0.0):
     global app_no
     app_no += 1
-    p_fpd0 = 0.65 if fraud else max(0.004, 0.09 - score / 1000 * 0.1)
-    fpd0 = int(approved and rng.random() < p_fpd0)
+    p_fpd0 = 0.65 if fraud else max(0.004, 0.09 - score / 1000 * 0.1) + fpd0_extra
     age = (date(2026, 12, 13) - day).days
+    fpd0 = int(approved and rng.random() < p_fpd0) if age >= 35 else None
     fpd30 = (int(fpd0 and rng.random() < 0.75) if age >= 45 else None) if approved else None
     fpd60 = (int(fpd30 and rng.random() < 0.8) if (fpd30 is not None and age >= 75) else None) if approved else None
     trg = triggers_for(fraud) if approved else []
@@ -87,8 +91,9 @@ for w in range(WEEKS):
             score = rng.normal(600, 70)
             model = str(rng.choice(MODELS, p=MODEL_P))
             # planted: approval relaxed for one phone model only, from 23 Nov
-            cut = 460 if (model == "iPhone 18 Pro Max Burgundy" and day >= date(2026, 11, 23)) else 520
-            approved = score > cut and rng.random() < 0.85
+            relax_model = model == "iPhone 18 Pro Max Burgundy" and day >= date(2026, 11, 23)
+            cut = 460 if relax_model else 520
+            approved = score > cut and rng.random() < (0.95 if relax_model else 0.85)
             fraud = False
             if shop == "S005" and day < date(2026, 10, 19) and rng.random() < 0.25:
                 fraud, approved = True, True
@@ -114,8 +119,12 @@ for w in range(WEEKS):
             score = rng.normal(590, 80)
             cut = 520 if relaxed else 575
             approved = score > cut and rng.random() < 0.9
-            add(day, "CL", rng.choice(["Online", "Branch"], p=[0.6, 0.4]), rng.choice(sorted(set(district_of.values()))),
-                None, None, score, approved, rng.normal(25e6, 8e6), None, None, False)
+            ch = rng.choice(["Online", "Branch"], p=[0.6, 0.4])
+            # planted 6: CL Online FPD0 creeps up for 4 weeks from 5 Oct, then stays there
+            wk_in = (day - date(2026, 10, 5)).days // 7
+            extra = 0.006 * min(4, wk_in + 1) if (ch == "Online" and wk_in >= 0) else 0.0
+            add(day, "CL", ch, rng.choice(sorted(set(district_of.values()))),
+                None, None, score, approved, rng.normal(25e6, 8e6), None, None, False, fpd0_extra=extra)
         # ---------------- revolving ----------------
         limit_relax = day >= date(2026, 11, 16)
         for _ in range(rng.poisson(85)):
@@ -123,8 +132,10 @@ for w in range(WEEKS):
             approved = score > 560 and rng.random() < 0.8
             p_max = 0.35 if limit_relax else 0.12
             limit = 50e6 if rng.random() < p_max else float(rng.choice([10e6, 20e6, 30e6]))
+            # planted 7: RL FPD0 rises every week from 12 Oct
+            wk_rl = (day - date(2026, 10, 12)).days // 7
             add(day, "RL", rng.choice(["Online", "Branch"]), rng.choice(sorted(set(district_of.values()))), None, None,
-                score, approved, limit * 0.4, None, limit, False)
+                score, approved, limit * 0.4, None, limit, False, fpd0_extra=0.02 * (wk_rl + 1) if wk_rl >= 0 else 0.0)
 
 df = pd.DataFrame(rows)
 # actions folded onto every application of the shop / employee, as in the real table
