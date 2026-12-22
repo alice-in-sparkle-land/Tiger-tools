@@ -32,6 +32,10 @@ It needs pandas and matplotlib. The chart engine runs in its own clean namespace
 - With no loop column there is no benchmark: the section is all the data.
 - **Benchmark label** is its own setting, separate from Data labels: *at the end* (name + last value, the default), *every point* (small grey values under the dashed line), or *none*. It works on lines, areas, columns and combo charts; on horizontal bars the value is written over every grey tick. Turning the data labels off no longer hides the benchmark label.
 
+## Combo charts: right axis from 0
+
+"Right axis from 0" is on by default: the line's axis starts at 0 on the same baseline as the bars, and its numbers (e.g. 0%, 15%, 30%) are shown in grey on the right, with the end labels placed past them. Turn it off to zoom the line in (the line floats above the bars and the right axis has no numbers). If the line has values below 0, the axis starts below 0.
+
 ## Shades (dark red → grey)
 
 - **Columns and horizontal bars:** Highlight bars → *Shades by value*. Bars are ranked: the top quarter dark red, then red, light red, and the lowest quarter grey (fewer steps when there are fewer than 4 bars). Default subtitle: `{value}: darker red = higher · grey dashed: {bench}`.
@@ -51,6 +55,13 @@ Each column picks its colour:
 ## KPI cards
 
 A KPI chart is a set of cards (1–6 per row) that takes one slot in the chart set, like any other chart. For a full-width row of 4 KPIs: one KPI chart with 4 cards and 4 per row, in a layout row of 1. Each card has a label, a measure, a format (number, compact, percent), decimals, a prefix and suffix, and an optional note. The section's value is in red, with the benchmark in grey under it, e.g. `All: 63.3%` or `Avg per product: 1,458`. With no loop column, the value is dark and there is no benchmark.
+
+**Change against a second metric (B):** tick "Show the change against a second metric" on a card and define B with its own filters (e.g. the same %AR for the previous 7 days). Under the value you get e.g. `▼ -2.9% · -2.1 pp vs 7 days before`:
+
+- **Show:** relative (value ÷ B − 1, as %), absolute (value − B; in **pp** when the card's format is percent), or both.
+- **Red when:** up (higher is worse), down (lower is worse), or never. Otherwise the line is grey.
+- **Text after the change:** e.g. `vs last week` (wildcards allowed).
+- B uses the same section rows as the value. A card can show the change, the benchmark and a note, one line each.
 
 **Ratio of ratios:** set Calculation to *Ratio*, then set A and B to *Ratio* too, each with its own a, b and filters. Example: %AR BNPL ÷ %AR Cash = (approved BNPL ÷ BNPL) ÷ (approved Cash ÷ Cash). This works in any measure, not only KPI cards. A ratio with a zero or empty denominator shows `–`.
 
