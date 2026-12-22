@@ -27,6 +27,17 @@ The requirements doc (purpose, each step's inputs, what it does and produces, co
 
 ## Change log
 
+### 2026-12-22: score mix heatmap, block history on incident cards
+
+- **Asked:** "Can i see the matrix of psi bin share over time for each segment?" then "go ahead with psi bin". Also: "previously i saw the report has the block information, like shop A has block type ... on ... but i didn't saw that here."
+- **Questions / answers:** restated the heatmap (Underwriting tab, segment picker, Applicants/Approved, weeks × baseline deciles, weekly PSI) → "go ahead". Offered a History line on the short incident card → taken as yes ("And go ahead…").
+- **Built:**
+  - Engine: `psi_table(..., matrix=list)` now groups by week once and returns, per segment and population, weekly decile shares over the whole window, the baseline share, weekly PSI against the baseline, n, the decile edges and baseline dates. `results["psi_matrix"]` (capped at `strategy.psi_matrix_max_segments`, default 40, per level, same segments as the PSI table) and `results["psi_levels"]`. Uses `_round` (star-import rule; the test caught a bare `round`).
+  - Page: "Score mix over time" under the Underwriting tables: segment picker grouped by level, Applicants/Approved, rows = weeks, columns = decile bands (hover shows the score range), cell = % share, red/blue by ratio to baseline (full at ×2 or ½), PSI column coloured by the moderate/major lines, baseline weeks marked, report week bold; opens on the highest-PSI segment; choice remembered. Fits 360px (n column hidden on phones).
+  - Page: incident cards get a "History:" line with the blocks/sanctions of the shops and staff in the drill-down, or "no block or sanction on record".
+  - Test: the matrix exists, shares add to 100%, CL approved PSI ≥ 0.1 in the report week, CD applicants stable, no "nan" segments.
+- **Note:** the PSI baseline is the N weeks before the report week, so a change inside it (CL from 30 Nov) makes the older weeks look shifted too; the heatmap makes that visible.
+
 ### 2026-12-21: fix "Timestamp 2026-10-05 00:00:00" error
 
 - **Reported:** "Timestamp 2026-10-05 00:00:00 error" (on the owner's run).

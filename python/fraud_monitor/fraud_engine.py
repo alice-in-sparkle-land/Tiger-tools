@@ -929,49 +929,86 @@ def segment_status(ev: pd.DataFrame) -> pd.DataFrame:
 # Strategy change detection
 # --------------------------------------------------------------------------
 
-def psi_table(df: DataFrame, cfg: dict, report_week, seg_cols: list[str]) -> pd.DataFrame:
+def psi_table(df: DataFrame, cfg: dict, report_week, seg_cols: list[str], matrix: list | None = None) -> pd.DataFrame:
     """Population stability index of the score mix, report week vs baseline weeks,
-    for applicants and for the approved population."""
+    for applicants and for the approved population.
+    Bins are the baseline deciles (strategy.psi_bins). If `matrix` is a list, one entry per
+    segment and population is appended to it with the weekly share of each bin over the whole
+    window and each week's PSI against the same baseline (the score-mix heatmap)."""
     s = cfg.get("strategy", {})
     score = s.get("score_column")
     if not score:
         return pd.DataFrame()
     nb = int(cfg["time"].get("baseline_weeks", 4))
-    rw = pd.Timestamp(report_week).date()
-    base_start = (pd.Timestamp(report_week) - pd.Timedelta(weeks=nb)).date()
+    rw_ts = pd.Timestamp(report_week)
+    rw = rw_ts.date()
+    base_start_ts = rw_ts - pd.Timedelta(weeks=nb)
+    base_start = base_start_ts.date()
     ref = df.where((F.col("WEEK") >= F.lit(base_start)) & (F.col("WEEK") < F.lit(rw)) & F.col(score).isNotNull())
     bins = int(s.get("psi_bins", 10))
     probs = [i / bins for i in range(1, bins)]
     edges = ref.approxQuantile(score, probs, 0.001) if ref.head(1) else []
     edges = sorted(set(edges))
+    nbk = len(edges) + 1
     bucket = F.lit(0)
     for i, e in enumerate(edges):
         bucket = F.when(F.col(score) > e, F.lit(i + 1)).otherwise(bucket)
     seg_ok = F.lit(True)
     for c in seg_cols:   # no "nan" segment for rows without a value (e.g. a model on cash loans)
         seg_ok = seg_ok & F.col(c).isNotNull()
-    sub = (df.where(((F.col("WEEK") >= F.lit(base_start)) & (F.col("WEEK") <= F.lit(rw))) & F.col(score).isNotNull() & seg_ok)
-             .withColumn("__period", F.when(F.col("WEEK") == F.lit(rw), "current").otherwise("reference"))
-             .withColumn("__bucket", bucket))
+    win = F.col("WEEK") <= F.lit(rw)
+    if matrix is None:
+        win = win & (F.col("WEEK") >= F.lit(base_start))
+    sub = df.where(win & F.col(score).isNotNull() & seg_ok).withColumn("__bucket", bucket)
     pops = [("applicants", F.lit(True))]
     if s.get("approved_where"):
         pops.append(("approved", where_expr(s["approved_where"])))
+    eps = 1e-4
+
+    def _psi(c, r):
+        c, r = c + eps, r + eps
+        return float(((c - r) * (c / r).apply(math.log)).sum())
+
     out = []
     for pop, cond in pops:
-        h = (sub.where(cond).groupBy(*(seg_cols + ["__period", "__bucket"])).count().toPandas())
+        h = sub.where(cond).groupBy(*(seg_cols + ["WEEK", "__bucket"])).count().toPandas()
         if h.empty:
             continue
+        h["WEEK"] = pd.to_datetime(h["WEEK"])
         h["segment"] = h.apply(lambda r: segment_label(r, seg_cols), axis=1)
         for seg, g in h.groupby("segment"):
-            piv = g.pivot_table(index="__bucket", columns="__period", values="count", aggfunc="sum").fillna(0)
-            if "current" not in piv or "reference" not in piv:
+            piv = g.pivot_table(index="__bucket", columns="WEEK", values="count", aggfunc="sum")
+            piv = piv.reindex(range(nbk)).fillna(0)
+            ref_cols = [w for w in piv.columns if base_start_ts <= w < rw_ts]
+            if rw_ts not in piv.columns or not ref_cols:
                 continue
-            c = piv["current"] / _max(piv["current"].sum(), 1)
-            r = piv["reference"] / _max(piv["reference"].sum(), 1)
-            eps = 1e-4
-            psi = float((((c + eps) - (r + eps)) * ((c + eps) / (r + eps)).apply(math.log)).sum())
-            out.append({"segment": seg, "population": pop, "psi": psi,
-                        "n_current": int(piv["current"].sum()), "n_reference": int(piv["reference"].sum())})
+            refn = piv[ref_cols].sum(axis=1)
+            r = refn / _max(refn.sum(), 1)
+            cur = piv[rw_ts]
+            c = cur / _max(cur.sum(), 1)
+            out.append({"segment": seg, "population": pop, "psi": _psi(c, r),
+                        "n_current": int(cur.sum()), "n_reference": int(refn.sum())})
+            if matrix is not None:
+                weeks = sorted(piv.columns)
+                shares, psis, ns = [], [], []
+                for w in weeks:
+                    col = piv[w]
+                    n = float(col.sum())
+                    ns.append(int(n))
+                    if n <= 0:
+                        shares.append(None)
+                        psis.append(None)
+                        continue
+                    sh = col / n
+                    shares.append([_round(float(x), 4) for x in sh])
+                    psis.append(_round(_psi(sh, r), 4))
+                matrix.append({"segment": seg, "population": pop,
+                               "weeks": [w.strftime("%Y-%m-%d") for w in weeks],
+                               "baseline_share": [_round(float(x), 4) for x in r],
+                               "shares": shares, "psi": psis, "n": ns,
+                               "edges": [float(f"{e:.6g}") for e in edges],
+                               "baseline": [base_start_ts.strftime("%Y-%m-%d"),
+                                            (rw_ts - pd.Timedelta(days=1)).strftime("%Y-%m-%d")]})
     t = pd.DataFrame(out)
     if not t.empty:
         mod, maj = float(s.get("psi_moderate", 0.1)), float(s.get("psi_major", 0.25))
@@ -1788,13 +1825,23 @@ def _run(cfg, spark, out_path, history_path, df, sample_path, review, clock) -> 
     s = cfg.get("strategy", {})
     psis, clogs = [], []
     min_vol = float(cfg["alerts"].get("min_volume", 0) or 0)
+    psi_mx: list = []
+    mx_cap = int(s.get("psi_matrix_max_segments", 40))
     for lv in strategy_levels(cfg):
         sdim = next(d for d in cfg["dimensions"] if d["name"] == lv)
-        p_ = psi_table(data, cfg, report_week, sdim.get("columns", []))
+        mx_lv: list = []
+        p_ = psi_table(data, cfg, report_week, sdim.get("columns", []), matrix=mx_lv)
         if not p_.empty:
             p_ = p_[p_["n_current"] >= min_vol] if min_vol else p_
             p_.insert(0, "dimension", lv)
             psis.append(p_)
+            # heatmap: same segments as the PSI table, biggest first, capped per level
+            keep = p_[p_["population"] == "applicants"].sort_values("n_current", ascending=False)["segment"].head(mx_cap)
+            keep = set(keep)
+            for m in mx_lv:
+                if m["segment"] in keep:
+                    m["dimension"] = lv
+                    psi_mx.append(m)
         c_ = change_log(long, cfg, report_week, lv, metrics)
         if not c_.empty:
             clogs.append(c_)
@@ -1879,6 +1926,8 @@ def _run(cfg, spark, out_path, history_path, df, sample_path, review, clock) -> 
         "evaluation": _records(ev_out),
         "trends": _records(trends),
         "psi": _records(psi),
+        "psi_matrix": psi_mx,
+        "psi_levels": {"moderate": float(cfg.get("strategy", {}).get("psi_moderate", 0.1)), "major": float(cfg.get("strategy", {}).get("psi_major", 0.25))},
         "change_log": _records(clog),
         "incidents": incidents,
         "findings": findings,

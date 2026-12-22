@@ -34,6 +34,13 @@ assert any(c["segment"] == "PRODUCT=RL" and c["change_week"] == "2026-11-16" for
 model_steps = [(c["segment"], c["metric"], c["change_week"]) for c in r["change_log"] if c.get("dimension") == "Product x Model"]
 assert model_steps == [("PRODUCT=CD | PRODUCT_MODEL=iPhone 18 Pro Max Burgundy", "approval_rate", "2026-11-23")], model_steps
 assert not any("nan" in p["segment"] for p in r["psi"]), "no segment for rows without a model"
+# score mix heatmap: weekly decile shares per segment; the planted CL approval change shows from 30 Nov
+mx = {(m["segment"], m["population"]): m for m in r["psi_matrix"]}
+cl = mx[("PRODUCT=CL", "approved")]
+assert len(cl["weeks"]) == len(cl["shares"]) == len(cl["psi"]) and cl["weeks"][-1] == r["report_week"]
+assert all(sh is None or abs(sum(sh) - 1) < 0.01 for sh in cl["shares"]), "shares add up to 100%"
+assert cl["psi"][-1] >= 0.1 and mx[("PRODUCT=CD", "applicants")]["psi"][-1] < 0.1
+assert not any("nan" in m["segment"] for m in r["psi_matrix"])
 print("weekly run: OK (incl. the planted change on one phone model, and no noise steps)")
 
 old = ns["run"]("example_config.json", spark, report_week="2026-12-02")

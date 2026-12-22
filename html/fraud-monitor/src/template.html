@@ -9,6 +9,16 @@
 @media (prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#171716;--panel:#212120;--fg:#ecebe7;--muted:#a3a29c;--line:#3a3936;--accent:#8db6e0;--accent-soft:#25313d;--red:#f2867c;--red-soft:#3b2220;--amber:#f0b45c;--amber-soft:#3a2d18;--green:#7cc583;--green-soft:#1f3322;--watch:#d8c46a}}
 :root[data-theme=dark]{--bg:#171716;--panel:#212120;--fg:#ecebe7;--muted:#a3a29c;--line:#3a3936;--accent:#8db6e0;--accent-soft:#25313d;--red:#f2867c;--red-soft:#3b2220;--amber:#f0b45c;--amber-soft:#3a2d18;--green:#7cc583;--green-soft:#1f3322;--watch:#d8c46a}
 *{box-sizing:border-box}
+.mix select{max-width:100%}
+table.mixt{border-collapse:collapse;width:100%;table-layout:fixed;font-size:11.5px;font-variant-numeric:tabular-nums}
+table.mixt th,table.mixt td{padding:3px 1px;text-align:center;border-bottom:1px solid var(--line)}
+table.mixt th:first-child{width:4.6em;text-align:left;font-weight:500;white-space:nowrap}
+table.mixt td:nth-last-child(2){width:3.2em}table.mixt td:last-child,table.mixt thead th:last-child{width:3em}table.mixt thead th:nth-last-child(2){width:3.2em}
+table.mixt tr.base td,table.mixt tr.base th{font-weight:600;border-bottom:2px solid var(--line)}
+table.mixt tr.inbase th{box-shadow:inset 3px 0 0 var(--muted);padding-left:6px}
+table.mixt tr.rep td,table.mixt tr.rep th{font-weight:700;border-top:2px solid var(--fg)}
+table.mixt td{border-left:2px solid var(--panel)}
+@media (max-width:520px){table.mixt{font-size:10.5px;letter-spacing:-.02em}table.mixt th:first-child{width:3.6em}table.mixt td:last-child,table.mixt thead th:last-child{display:none}table.mixt td:nth-last-child(2),table.mixt thead th:nth-last-child(2){width:2.8em}}
 body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
 header.top{display:flex;align-items:center;gap:16px;padding:12px 20px;border-bottom:1px solid var(--line);background:var(--panel);position:sticky;top:0;z-index:5;flex-wrap:wrap}
 header.top h1{font-size:16px;margin:0;font-weight:600}
@@ -950,6 +960,8 @@ function renderReport() {
   uw.append(h("p", { class: "sub", style: "margin-top:10px" }, psi.length ? "Score mix shifts this week:" : "Score mix is stable for every segment this week (PSI under the moderate line)."));
   if (psi.length) uw.append(h("div", { class: "scroll" }, h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Segment level"), h("th", {}, "Segment"), h("th", {}, "Population"), h("th", { class: "num" }, "PSI"), h("th", {}, "Shift"))),
     h("tbody", {}, psi.map((p) => h("tr", {}, h("td", {}, p.dimension || ""), h("td", {}, p.segment.replace(/(^|\| )[^=|]+=/g, "$1")), h("td", {}, p.population), h("td", { class: "num" }, p.psi.toFixed(2)), h("td", {}, pill(p.level === "major" ? "red" : "amber"))))))));
+  const mx = R.psi_matrix || [];
+  if (mx.length) uw.append(scoreMix(mx));
   rep.append(uw);
 
   // actions
@@ -1069,6 +1081,18 @@ function incidentCard(inc, i, M) {
   const cl = (inc.clusters || []).filter((c) => c.clusters).map((c) => `${c.clusters} shared-${String(c.column).toLowerCase().replace(/_/g, " ")} clusters`);
   const where = fine ? `mostly ${fine.d.column} ${fine.x.value} (${pc(fine.x)} of the increase)` + (broad ? `, in ${broad.d.column} ${broad.x.value} (${pc(broad.x)})` : "") : "spread out, no single shop or employee";
   card.append(h("p", { style: "margin:2px 0 0" }, h("b", {}, "Where: "), [where, ...cl].join("; ")));
+  // past blocks / sanctions of the shops and staff named in the drill-down, so they are seen without opening Details
+  const histLines = [];
+  let histChecked = false;
+  for (const d of inc.drill || []) for (const x of (d.top || []).filter((x) => x.delta > 0).slice(0, 3)) {
+    if (!x.history) continue;
+    histChecked = true;
+    const vals = Object.entries(x.history).filter(([, v]) => v !== null && v !== undefined && v !== "" && v !== "None");
+    if (!vals.length) continue;
+    const what = vals.filter(([k]) => !/date/i.test(k)).map(([, v]) => v), when = vals.filter(([k]) => /date/i.test(k)).map(([, v]) => String(v).slice(0, 10));
+    histLines.push(`${d.column} ${x.value}: ${what.join(", ") || "on record"}${when.length ? " on " + when.join(", ") : ""}`);
+  }
+  if (histChecked) card.append(h("p", { style: "margin:2px 0 0" }, h("b", {}, "History: "), histLines.length ? histLines.join("; ") : h("span", { class: "sub" }, "no block or sanction on record for the shops and staff above")));
   card.append(h("p", { class: "sub", style: "margin:6px 0 0" }, uw ? "Next: ask underwriting whether a rule changed around the dates in Underwriting." : "Next: pick from the playbook (blacklist, block shop full or 50%, sanction employee, block accounts) and approve."));
   // everything else behind one link
   const det = h("div", {});
@@ -1088,6 +1112,63 @@ function incidentCard(inc, i, M) {
   if ((inc.segments || []).length > 1) det.append(h("p", { class: "sub" }, "Also covers: " + inc.segments.slice(1).join("; ")));
   card.append(h("details", { style: "margin-top:4px" }, h("summary", {}, "Details"), det));
   return card;
+}
+// score mix heatmap: weeks down, baseline score deciles across, each cell the week's share of that decile.
+// Colour = how far the share is from the baseline share (red more, blue less; full colour at double or half).
+function scoreMix(mx) {
+  const box = h("div", { class: "mix" });
+  const mod = Number(R.psi_levels?.moderate ?? 0.1), maj = Number(R.psi_levels?.major ?? 0.25);
+  const segs = [...new Set(mx.map((m) => m.dimension + "\u0000" + m.segment))];
+  const pops = [...new Set(mx.map((m) => m.population))];
+  const saved = load("fm.mix") || {};
+  // default: the segment and population with the highest PSI this week
+  const top = [...mx].sort((a, b) => (b.psi.at(-1) ?? 0) - (a.psi.at(-1) ?? 0))[0];
+  let cur = segs.includes(saved.seg) ? saved.seg : top.dimension + "\u0000" + top.segment;
+  let pop = pops.includes(saved.pop) ? saved.pop : top.population;
+  const sel = h("select", { "aria-label": "Segment" });
+  const byLv = {};
+  for (const k of segs) { const [lv, sg] = k.split("\u0000"); (byLv[lv] = byLv[lv] || []).push([k, sg]); }
+  for (const [lv, items] of Object.entries(byLv)) {
+    const og = h("optgroup", { label: lv });
+    for (const [k, sg] of items) og.append(h("option", { value: k }, sg.replace(/(^|\| )[^=|]+=/g, "$1")));
+    sel.append(og);
+  }
+  sel.value = cur;
+  const popBar = h("div", { class: "row", style: "gap:4px" });
+  const grid = h("div", {});
+  const draw = () => {
+    store("fm.mix", { seg: cur, pop });
+    popBar.replaceChildren(...pops.map((p) => h("button", { class: "btn small" + (p === pop ? " primary" : ""), onclick: () => { pop = p; draw(); } }, p[0].toUpperCase() + p.slice(1))));
+    const [lv, sg] = cur.split("\u0000");
+    const m = mx.find((x) => x.dimension === lv && x.segment === sg && x.population === pop);
+    if (!m) { grid.replaceChildren(h("p", { class: "sub" }, `No ${pop} score mix for this segment.`)); return; }
+    const nb = m.baseline_share.length;
+    const pct = (v) => (v * 100).toFixed(0);
+    const tint = (v, b) => {
+      if (v === null || v === undefined || !b) return "";
+      const r = Math.log((v + 1e-4) / (b + 1e-4)) / Math.log(2), a = Math.min(1, Math.abs(r)) * 55;
+      return a < 6 ? "" : `background:color-mix(in srgb, var(${r > 0 ? "--red" : "--accent"}) ${a.toFixed(0)}%, transparent)`;
+    };
+    const psiCell = (v) => v === null || v === undefined ? h("td", { class: "num" }, "") :
+      h("td", { class: "num", style: v >= maj ? "color:var(--red);font-weight:600" : v >= mod ? "color:var(--amber);font-weight:600" : "color:var(--muted)" }, v.toFixed(2));
+    const rows = [h("tr", { class: "base" }, h("th", {}, "Baseline"), ...m.baseline_share.map((b) => h("td", { class: "num" }, pct(b))), h("td", { class: "num" }, ""), h("td", { class: "num sub" }, ""))];
+    m.weeks.forEach((w, i) => {
+      const inBase = w >= m.baseline[0] && w <= m.baseline[1], isRep = w === R.report_week;
+      const sh = m.shares[i];
+      rows.push(h("tr", { class: (inBase ? "inbase" : "") + (isRep ? " rep" : ""), title: `${w}: ${m.n[i]} ${pop}` + (inBase ? " (baseline week)" : "") },
+        h("th", {}, w.slice(5)),
+        ...(sh ? sh.map((v, j) => h("td", { class: "num", style: tint(v, m.baseline_share[j]) }, pct(v))) : Array.from({ length: nb }, () => h("td", {}, ""))),
+        psiCell(m.psi[i]), h("td", { class: "num sub" }, m.n[i] >= 1000 ? (m.n[i] / 1000).toFixed(1) + "k" : String(m.n[i]))));
+    });
+    const head = h("tr", {}, h("th", {}, "Week"), ...Array.from({ length: nb }, (_, j) => h("th", { class: "num", title: j === 0 ? `score ≤ ${m.edges[0]}` : j === nb - 1 ? `score > ${m.edges[nb - 2]}` : `score ${m.edges[j - 1]}–${m.edges[j]}` }, String(j + 1))), h("th", { class: "num" }, "PSI"), h("th", { class: "num" }, "n"));
+    grid.replaceChildren(h("table", { class: "mixt" }, h("thead", {}, head), h("tbody", {}, rows)),
+      h("p", { class: "sub", style: "margin:6px 0 0" }, `Columns 1–${nb}: score bands cut at the baseline deciles (${m.baseline[0]} to ${m.baseline[1]}), 1 = lowest score (≤ ${m.edges[0]}), ${nb} = highest (> ${m.edges[nb - 2]}). Cells: % of the week's ${pop} in that band. Red = more than baseline, blue = less, full colour at double or half. PSI compares each week with the baseline; amber from ${mod}, red from ${maj}. Weeks with a bar on the left are the baseline; the bold row is the report week.`));
+  };
+  sel.onchange = () => { cur = sel.value; draw(); };
+  draw();
+  box.append(h("h3", { style: "margin-top:16px" }, "Score mix over time"),
+    h("div", { class: "row", style: "gap:8px;flex-wrap:wrap;margin:4px 0 8px" }, sel, popBar), grid);
+  return box;
 }
 // one metric's weekly line, with the baseline weeks shaded and the report week in red
 function drawTrend(box, pts, met, M, segLabel, height = 240) {
