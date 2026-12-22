@@ -175,7 +175,7 @@ const NOVAL = new Set(["is_true", "is_false", "is_null", "not_null"]);
 const FORMATS = [["int", "Whole number"], ["pct", "Percent"], ["num", "Decimal"], ["money", "Money"]];
 const ALERTS = [["none", "No alert (info only)"], ["up", "Alert when it goes up"], ["down", "Alert when it goes down"], ["both", "Alert either way"]];
 const STANDARD_ALIASES = ["APP_ID", "APP_DATE", "PRODUCT", "CHANNEL", "REGION", "DISTRICT", "SHOP_ID", "EMPLOYEE_ID", "SCORE", "DECISION",
-  "LOAN_AMOUNT", "DOWN_PAYMENT_PCT", "CREDIT_LIMIT", "OUTSTANDING", "FPD0", "FPD30", "FPD60", "TRIGGERS", "INV_SENT", "INV_SUSPICIOUS",
+  "LOAN_AMOUNT", "DOWN_PAYMENT_PCT", "CREDIT_LIMIT", "OUTSTANDING", "FPD0", "FPD30", "FPD60", "FPD0_OBS", "FPD30_OBS", "FPD60_OBS", "TRIGGERS", "INV_SENT", "INV_SUSPICIOUS",
   "INV_CONFIRMED", "PHONE", "DEVICE_ID", "ADDRESS", "SHOP_BLOCK_DATE", "SHOP_BLOCK_TYPE", "BLACKLIST_FLAG", "EMP_SANCTION", "EMP_SANCTION_DATE", "ACCOUNT_BLOCKED"];
 
 function emptyConfig() {
@@ -488,6 +488,30 @@ function drawDims(s) {
 
 function drawMetrics(s) {
   s.append(h("p", { class: "help" }, "Every number the report shows. Build simple ones first (counts, sums, distinct counts, averages, each with optional conditions), then ratios and differences of those. Choose which direction should raise an alert."));
+  // one click for an FPD-style rate (FPD0, FPD30, FPD60, FPD90 later): cases, observed loans, and the rate
+  // with the alarm judged on the latest well-observed week, plus the rising and usual-level checks
+  const fp = { outcome: "", flag: "", of: metricIds().includes("approved") ? "approved" : "" };
+  s.append(h("div", { class: "card", style: "padding:10px 12px;margin-bottom:12px" },
+    h("b", {}, "Add an FPD rate"),
+    h("p", { class: "help", style: "margin:4px 0 8px" }, "Pick the outcome column (1 = went into first payment default) and its observation flag (1 = old enough to know). Creates three metrics: cases, observed loans and the rate, with the alarm set to judge the latest week where 90% of loans are observed, plus the rising (4 weeks) and usual-level (3 months) checks. Change any of it afterwards below."),
+    h("div", { class: "grid" },
+      field("Outcome column", sel(fp, "outcome", columnsKnown())),
+      field("Observation flag column", sel(fp, "flag", columnsKnown())),
+      field("Observed out of (metric)", sel(fp, "of", metricIds()), "usually approved loans")),
+    h("button", { class: "btn small primary", style: "margin-top:8px", onclick: () => {
+      if (!fp.outcome || !fp.flag) { alert("Pick the outcome column and its observation flag."); return; }
+      const base = fp.outcome.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "");
+      const ids = [base + "_n", base + "_obs", base + "_rate"];
+      const clash = ids.filter((x) => cfg.metrics.some((m) => m.id === x));
+      if (clash.length) { alert(`Already there: ${clash.join(", ")}. Remove or rename them first, or edit them below.`); return; }
+      const obsCond = [{ column: fp.flag, op: "is_true" }];
+      cfg.metrics.push(
+        { id: ids[0], label: `${fp.outcome} cases`, agg: "sum", column: fp.outcome, where: clone(obsCond), format: "int", alert: "none" },
+        { id: ids[1], label: `${fp.outcome} observed`, agg: "count", where: clone(obsCond), format: "int", alert: "none" },
+        Object.assign({ id: ids[2], label: `${fp.outcome} rate`, agg: "ratio", numerator: ids[0], denominator: ids[1], format: "pct", alert: "up",
+          trend_weeks: 4, reference_months: 3 }, fp.of ? { coverage_of: fp.of, coverage_min: 0.9 } : {}));
+      save(); render(); setStatus(`Added ${ids.join(", ")}`);
+    } }, "Add the three metrics")));
   s.append(listEditor(cfg.metrics, () => ({ id: "new_metric", label: "New metric", agg: "count", where: [], format: "int", alert: "none" }), (box, m, tools) => {
     const body = h("div", {});
     const drawBody = () => {

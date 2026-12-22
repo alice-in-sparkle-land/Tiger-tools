@@ -27,6 +27,15 @@ The requirements doc (purpose, each step's inputs, what it does and produces, co
 
 ## Change log
 
+### 2026-12-22: same FPD mechanism for FPD30, FPD60 and future FPDs
+
+- **Asked:** "Can we have the same mechanism for FPD 30, FPD 60, and as well as the other FPD in the future?" I explained it is already per metric and proposed an "Add an FPD rate" button plus switching the example → "Yeah. Ok. Please".
+- **Built:**
+  - Page, section 8: "Add an FPD rate" (outcome column, observation flag, observed-out-of metric, default `approved`) creates `<col>_n` (sum of the outcome where the flag is 1), `<col>_obs` and `<col>_rate` (alarm up, coverage_min 0.9, trend_weeks 4, reference_months 3); refuses if the ids exist. FPD0_OBS / FPD30_OBS / FPD60_OBS added to the standard column names.
+  - Example config: FPD30 moved from maturity_days 45 to the 90%-observed rule; FPD60 cases / observed / rate added the same way (column FPD60_OBS).
+  - Dummy data: `fpd60_obs` flag.
+  - Test: observed weeks FPD30 2026-10-19, FPD60 2026-09-21.
+
 ### 2026-12-22: FPD0 on the latest well-observed week, rising / usual-level alarms, case export
 
 - **Asked:** "in the portfolio tab… FPD0 with information of this month, December. And that's not possible… FPD0 is empty… take the nearest week that have almost fully FPD0 observation… within 1 month, if the line is still increasing without decreasing, it should raise a concern too." Then: "if it goes flat, but it's still higher than the average of several months ago, you should notice too… default value of 3 months, or maybe 6 months." Then: "for the critical incident or fraud… select to export… a CSV of all those rows and send them to investigator." → "Okay for all."

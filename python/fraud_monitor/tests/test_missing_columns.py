@@ -16,7 +16,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 TOOL = os.path.dirname(HERE)
 os.chdir(TOOL)
-if not os.path.exists("dummy_applications.csv") or "fpd30_obs" not in open("dummy_applications.csv").readline():
+if not os.path.exists("dummy_applications.csv") or "fpd60_obs" not in open("dummy_applications.csv").readline():
     subprocess.check_call([sys.executable, "make_dummy_data.py", "dummy_applications.csv"])
 
 import pandas as pd

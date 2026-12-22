@@ -46,6 +46,8 @@ f30 = [e for e in r["evaluation"] if e["metric"] == "fpd30_rate" and e["dimensio
 assert f30 and all(e["status"] != "no_data" and e["as_of"] for e in f30), f30
 # FPD0: judged on the latest week with 90% of approved loans observed (dummy: FPD0 known after 35 days)
 assert r["observed_weeks"]["fpd0_rate"]["week"] == "2026-11-02", r["observed_weeks"]
+# same mechanism for FPD30 / FPD60 (dummy: known after 45 / 75 days)
+assert r["observed_weeks"]["fpd30_rate"]["week"] == "2026-10-19" and r["observed_weeks"]["fpd60_rate"]["week"] == "2026-09-21", r["observed_weeks"]
 ev0 = {(e["segment"]): e for e in r["evaluation"] if e["metric"] == "fpd0_rate"}
 assert ev0["PRODUCT=CD"]["as_of"].startswith("2026-11-02")
 # planted 7: RL rising every week; planted 6: CL Online stepped up then flat -> above usual level, not rising

@@ -145,9 +145,10 @@ df["blacklist_flag"] = df["phone"].isin([]).astype(int)
 df["emp_sanction"] = df["emp_cd"].map({"E0050": "YELLOW_CARD"})
 df["emp_sanction_dt"] = df["emp_cd"].map({"E0050": "2026-10-19"})
 df["acct_blocked"] = 0
-# observation flags: 1 when the outcome can already be seen (approved, and old enough for FPD30)
+# observation flags: 1 when the outcome can already be seen (approved, and old enough for FPD0 / FPD30 / FPD60)
 df["fpd0_obs"] = df["fpd0"].notna().astype(int)
 df["fpd30_obs"] = df["fpd30"].notna().astype(int)
+df["fpd60_obs"] = df["fpd60"].notna().astype(int)
 out = sys.argv[1] if len(sys.argv) > 1 else "dummy_applications.csv"
 df.to_csv(out, index=False)
 print(f"{len(df):,} rows written to {out}")

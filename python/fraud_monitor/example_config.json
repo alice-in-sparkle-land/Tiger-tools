@@ -25,6 +25,7 @@
     "FPD60": "fpd60",
     "FPD0_OBS": "fpd0_obs",
     "FPD30_OBS": "fpd30_obs",
+    "FPD60_OBS": "fpd60_obs",
     "TRIGGERS": "trg_list",
     "INV_SENT": "inv_sent",
     "INV_SUSPICIOUS": "inv_suspicious",
@@ -226,13 +227,17 @@
     },
     {
       "id": "fpd30_n",
-      "label": "FPD30 accounts",
+      "label": "FPD30 cases",
       "agg": "sum",
       "column": "FPD30",
-      "where": [],
+      "where": [
+        {
+          "column": "FPD30_OBS",
+          "op": "is_true"
+        }
+      ],
       "format": "int",
-      "alert": "none",
-      "maturity_days": 45
+      "alert": "none"
     },
     {
       "id": "fpd30_obs",
@@ -245,19 +250,60 @@
         }
       ],
       "format": "int",
-      "alert": "none",
-      "maturity_days": 45
+      "alert": "none"
     },
     {
       "id": "fpd30_rate",
-      "label": "FPD30 rate (matured)",
+      "label": "FPD30 rate",
       "agg": "ratio",
       "numerator": "fpd30_n",
       "denominator": "fpd30_obs",
       "format": "pct",
       "alert": "up",
       "min_abs": 0.005,
-      "maturity_days": 45,
+      "coverage_of": "approved",
+      "coverage_min": 0.9,
+      "trend_weeks": 4,
+      "reference_months": 3
+    },
+    {
+      "id": "fpd60_n",
+      "label": "FPD60 cases",
+      "agg": "sum",
+      "column": "FPD60",
+      "where": [
+        {
+          "column": "FPD60_OBS",
+          "op": "is_true"
+        }
+      ],
+      "format": "int",
+      "alert": "none"
+    },
+    {
+      "id": "fpd60_obs",
+      "label": "FPD60 observed",
+      "agg": "count",
+      "where": [
+        {
+          "column": "FPD60_OBS",
+          "op": "is_true"
+        }
+      ],
+      "format": "int",
+      "alert": "none"
+    },
+    {
+      "id": "fpd60_rate",
+      "label": "FPD60 rate",
+      "agg": "ratio",
+      "numerator": "fpd60_n",
+      "denominator": "fpd60_obs",
+      "format": "pct",
+      "alert": "up",
+      "min_abs": 0.005,
+      "coverage_of": "approved",
+      "coverage_min": 0.9,
       "trend_weeks": 4,
       "reference_months": 3
     },
