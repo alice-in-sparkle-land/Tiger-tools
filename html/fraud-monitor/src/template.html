@@ -155,7 +155,9 @@ function download(name, text) {
 }
 function pickFile(cb) {
   const i = h("input", { type: "file", accept: ".json,application/json" });
-  i.addEventListener("change", () => { const f = i.files[0]; if (!f) return; const r = new FileReader(); r.onload = () => { try { cb(JSON.parse(r.result), f.name); } catch (e) { alert("Could not read that file as JSON: " + e.message); } }; r.readAsText(f); });
+  i.addEventListener("change", () => { const f = i.files[0]; if (!f) return;
+    if (f.size > 300 * 1024 * 1024) { alert(`This file is ${(f.size / 1048576).toFixed(0)} MB, too big for a browser to open. Results from the current engine stay under its size limit (report.max_results_mb, default 20 MB): run it again with the new fraud_engine.py.`); return; }
+    const r = new FileReader(); r.onload = () => { try { cb(JSON.parse(r.result), f.name); } catch (e) { alert("Could not read that file as JSON: " + e.message); } }; r.readAsText(f); });
   i.click();
 }
 function store(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
@@ -650,6 +652,12 @@ function drawIncidents(s) {
   s.append(h("div", { style: "margin-top:10px" }, h("div", { class: "sub" }, "Headline metrics on the first page:"), chips(rp.headline_metrics, metricIds())));
   s.append(h("div", { style: "margin-top:10px" }, h("div", { class: "sub" }, "Capacity line (e.g. trigger hits, sent, unchecked):"), chips(rp.capacity_metrics, metricIds())));
   s.append(h("div", { style: "margin-top:10px" }, h("div", { class: "sub" }, "Trends kept for these segment levels:"), chips(rp.trend_dimensions, cfg.dimensions.map((d) => d.name))));
+  s.append(h("h3", { style: "margin-top:14px" }, "Results file size"));
+  s.append(h("p", { class: "help" }, "The results file holds what you read; its size depends on these settings, not on how many shops or staff there are. Every segment × metric is also written to a details CSV when the engine runs with details_path."));
+  s.append(h("div", { class: "grid" },
+    field("Biggest file (MB)", inp(rp, "max_results_mb", { type: "number", step: "any", min: 1, ph: "20" }), "Above this the engine keeps fewer green / watch segments of big levels"),
+    field("A level is big above (segments)", inp(rp, "big_level_segments", { type: "number", min: 1, ph: "300" }), "Smaller levels are kept whole"),
+    field("Big level: biggest kept", inp(rp, "keep_biggest", { type: "number", min: 0, ph: "100" }), "Plus every red, amber and watch segment")));
   const ex = cfg.export = cfg.export || { columns: [], max_rows: 500 };
   ex.columns = ex.columns || [];
   s.append(h("h3", { style: "margin-top:14px" }, "Case export for investigators"));
@@ -986,7 +994,23 @@ function fmtChange(ev, m) {
 const pill = (st) => h("span", { class: "pill " + ({ red: "red", amber: "amber", green: "green", watch: "watch" }[st] || "muted") }, st || "—");
 function weekRange(w) { const d = new Date(w + "T00:00:00Z"); const e = new Date(d.getTime() + 6 * 864e5); const f = (x) => x.toISOString().slice(0, 10); return `${f(d)} to ${f(e)}`; }
 
+// results format 2 (engine 2026-12-23): rows as columns + arrays and trends as weekly series, to keep
+// the file small; turned back into the row lists the report uses. Older files pass through unchanged.
+function unpackResults(j) {
+  if (!j || j.__unpacked) return j;
+  const ev = j.evaluation;
+  if (ev && !Array.isArray(ev) && ev.columns) j.evaluation = ev.rows.map((r) => Object.fromEntries(ev.columns.map((c, i) => [c, r[i]])));
+  const tr = j.trends;
+  if (tr && !Array.isArray(tr) && tr.series) {
+    const out = [];
+    for (const [dimension, segment, metric, vals] of tr.series) vals.forEach((value, i) => { if (value !== null) out.push({ dimension, segment, metric, WEEK: tr.weeks[i], value }); });
+    j.trends = out;
+  }
+  Object.defineProperty(j, "__unpacked", { value: true, enumerable: false });
+  return j;
+}
 function renderReport() {
+  R = unpackResults(R);
   const v = $("#viewRep");
   v.replaceChildren();
   const bar = h("div", { class: "row noprint", style: "margin-bottom:12px" },
@@ -1123,6 +1147,9 @@ function renderReport() {
     h("tbody", {}, R.metrics.filter((m) => !m.hidden).map((m) => h("tr", {}, h("td", {}, h("code", {}, m.id)), h("td", {}, m.label), h("td", {}, describeMetric(m)), h("td", {}, m.alert || "none"))))))));
   const t = R.thresholds || {};
   app.append(h("details", {}, h("summary", {}, "Thresholds"), h("p", {}, `Red at ${fmt(t.red_pct, "pct")} change and z ≥ ${t.z_red ?? 3}; amber at ${fmt(t.amber_pct, "pct")} and z ≥ ${t.z_amber ?? 2}; at least ${t.min_events ?? 5} cases behind a rate; segments under ${t.min_volume} ${M[t.volume_metric]?.label?.toLowerCase() || "volume"} skipped. Each segment is compared with its own last ${R.baseline_weeks} weeks.`)));
+  const lo = R.left_out || [];
+  if (lo.length && search.parentNode) search.after(h("p", { class: "sub", style: "margin:0 0 6px" }, "Not in this file (to keep it small), only in the details file: " +
+    lo.map((x) => `${x.dimension} ${x.segments.toLocaleString()} segments (` + Object.entries(x.by_status).map(([k, v]) => `${v.toLocaleString()} ${k}`).join(", ") + ")").join("; ") + "."));
   const skipped = R.config_summary?.skipped || [];
   if (skipped.length) app.append(h("details", {}, h("summary", {}, `Skipped this run (${skipped.length})`), h("ul", {}, skipped.map((x) => h("li", { class: "sub" }, x)))));
   // search: every word typed must appear in a row; sections open on matches, others hide

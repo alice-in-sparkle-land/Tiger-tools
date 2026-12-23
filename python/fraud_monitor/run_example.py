@@ -7,7 +7,7 @@ spark = (SparkSession.builder.master("local[4]").appName("fraud-demo")
 spark.sparkContext.setLogLevel("ERROR")
 res = fe.run("example_config.json", spark, out_path="example_results.json",
              history_path="incident_history.json", sample_path="investigation_sample_RESTRICTED.csv",
-             cases_path="incident_cases_RESTRICTED.json")
+             cases_path="incident_cases_RESTRICTED.json", details_path="example_details.csv")
 print("report week", res["report_week"])
 for s in res["segment_status"]:
     if s["dimension"] == "Product" or s["status"] == "red":

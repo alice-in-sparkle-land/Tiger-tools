@@ -8,3 +8,4 @@ python/fraud_monitor/example_results.json
 python/fraud_monitor/incident_history.json
 python/fraud_monitor/*RESTRICTED*.csv
 python/fraud_monitor/*RESTRICTED*.json
+python/fraud_monitor/example_details.csv

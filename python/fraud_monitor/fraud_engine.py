@@ -39,6 +39,7 @@ from __future__ import annotations
 import builtins as _bi
 import json
 import math
+import os
 import sys
 import time
 from datetime import datetime, timedelta
@@ -1932,6 +1933,55 @@ def _num(x):
         return None
 
 
+EVAL_FIELDS = ["dimension", "segment", "metric", "value", "baseline", "change_abs", "change_pct", "volume", "z",
+               "status", "as_of", "reasons", "level", "trend", "trend_from"]
+
+
+def _sig(v, n=6):
+    """Round a number to n significant digits for the results file; leave anything else."""
+    if isinstance(v, (float, np.floating)):
+        if not np.isfinite(v):
+            return None
+        return float(f"{float(v):.{n}g}")
+    if isinstance(v, np.integer):
+        return int(v)
+    return v
+
+
+def _pack_rows(pdf: pd.DataFrame, fields: list[str]) -> dict:
+    """Rows as columns + arrays (field names once), numbers rounded: about 3x smaller than a list of dicts.
+    The page turns it back into rows."""
+    cols = [c for c in fields if c in pdf.columns]
+    data = []
+    for row in pdf[cols].itertuples(index=False, name=None):
+        data.append([None if (not isinstance(x, (list, dict)) and pd.isna(x)) else _sig(x) for x in row])
+    return {"columns": cols, "rows": data}
+
+
+def _pack_trends(tr: pd.DataFrame, weeks: list[str]) -> dict:
+    """Weekly trends as one series per segment and metric (weeks listed once): about 10x smaller than
+    one row per week."""
+    ix = {w: i for i, w in enumerate(weeks)}
+    out = []
+    if not tr.empty:
+        for (dim, seg, met), g in tr.groupby(["dimension", "segment", "metric"], sort=False):
+            vals = [None] * len(weeks)
+            for w, v in zip(g["WEEK"], g["value"]):
+                vals[ix[pd.Timestamp(w).strftime("%Y-%m-%d")]] = None if pd.isna(v) else _sig(float(v))
+            out.append([dim, seg, met, vals])
+    return {"weeks": weeks, "series": out}
+
+
+def write_details(ev: pd.DataFrame, path: str) -> None:
+    """Every segment x metric of the week, green ones included, as CSV for Excel or Spark.
+    Not for the page: it grows with the number of shops, staff and models."""
+    cols = ["dimension", "segment", "metric", "value", "baseline", "change_abs", "change_pct", "volume", "z", "status", "as_of", "reasons"]
+    d = ev[[c for c in cols if c in ev.columns]].copy()
+    if "reasons" in d:
+        d["reasons"] = d["reasons"].apply(lambda r: "; ".join(r) if isinstance(r, list) else "")
+    d.to_csv(path, index=False, encoding="utf-8", float_format="%.6g")
+
+
 def _records(pdf: pd.DataFrame) -> list[dict]:
     if pdf is None or pdf.empty:
         return []
@@ -2113,7 +2163,7 @@ def estimate(config, spark: SparkSession | None = None, df: DataFrame | None = N
 def run(config, spark: SparkSession | None = None, out_path: str | None = None,
         history_path: str | None = None, df: DataFrame | None = None, sample_path: str | None = None,
         report_week: str | None = None, estimate_first: bool = True, estimate_only: bool = False,
-        cases_path: str | None = None) -> dict:
+        cases_path: str | None = None, details_path: str | None = None) -> dict:
     """Run the full weekly pipeline and return (and optionally write) the results.
 
     estimate_first: before the real work, time a trial run on a sample and print the expected
@@ -2146,7 +2196,7 @@ def run(config, spark: SparkSession | None = None, out_path: str | None = None,
                 return est
         clock = _Clock(spark, plan=dict(est["plan"]) if est else None, replan=_replanner(est) if est else None)
         try:
-            return _run(cfg, spark, out_path, history_path, df, sample_path, review, clock, cases_path)
+            return _run(cfg, spark, out_path, history_path, df, sample_path, review, clock, cases_path, details_path)
         finally:
             clock.stop()
     finally:
@@ -2171,7 +2221,7 @@ def _replanner(est: dict):
     return replan
 
 
-def _run(cfg, spark, out_path, history_path, df, sample_path, review, clock, cases_path=None) -> dict:
+def _run(cfg, spark, out_path, history_path, df, sample_path, review, clock, cases_path=None, details_path=None) -> dict:
     clock.start("check")
     cfg, problems, notes = check_config({**cfg, "_df_given": df is not None})
     cfg.pop("_df_given", None)
@@ -2275,38 +2325,104 @@ def _run(cfg, spark, out_path, history_path, df, sample_path, review, clock, cas
 
     nb = int(cfg["time"].get("baseline_weeks", 4))
     trend_dims = cfg.get("report", {}).get("trend_dimensions") or [first_dim]
-    trends = long[long["dimension"].isin(trend_dims)][["dimension", "segment", "WEEK", "metric", "value"]]
-    # Keep the results file small. The report shows every segment of the first level, the watch list
-    # of the first two levels, and red / amber segments of any level; nothing else is written.
-    if not cfg.get("report", {}).get("keep_all_segments"):
-        top2 = [d["name"] for d in cfg["dimensions"][:2]]
-        wanted = (seg_stat["dimension"] == first_dim) | seg_stat["status"].isin(["red", "amber"]) | (
-            seg_stat["dimension"].isin(top2) & (seg_stat["status"] == "watch"))
-        seg_out = seg_stat[wanted]
-        keep = set(zip(seg_out["dimension"], seg_out["segment"]))
-        mask = (ev["dimension"] == first_dim) | pd.Series([k in keep for k in zip(ev["dimension"], ev["segment"])], index=ev.index)
-        ev_out = ev[mask]
-    else:
-        ev_out, seg_out = ev, seg_stat
-
-    # weekly series for every red / amber segment at any level, so the report can show its trend in
-    # place: compact (weeks once, values in week order), alerting metrics plus volume and exposure only
-    flagged_keys = set(zip(seg_stat.loc[seg_stat["status"].isin(["red", "amber"]), "dimension"],
-                           seg_stat.loc[seg_stat["status"].isin(["red", "amber"]), "segment"]))
+    rp = cfg.get("report", {}) or {}
     keep_m = {m["id"] for m in metrics if m.get("alert", "none") != "none" and not m.get("hidden")}
     keep_m |= {x for x in (cfg["alerts"].get("volume_metric"), cfg.get("incidents", {}).get("exposure_metric")) if x}
     # weeks as text: numpy dates and pandas Timestamps are not equal dict keys on older numpy/pandas
     weeks = sorted({pd.Timestamp(w).strftime("%Y-%m-%d") for w in long["WEEK"].dropna().unique()})
     week_ix = {w: i for i, w in enumerate(weeks)}
-    series: dict = {}
-    if flagged_keys:
+
+    # Size: the results file holds what a person reads, so it is bounded by the config, not by how many
+    # shops there are. Small segment levels are kept whole; a big level (more than big_level_segments)
+    # keeps red / amber / watch segments and its keep_biggest biggest ones; segments behind incidents are
+    # always kept. If the file would still be over max_results_mb, big levels are cut further (green first,
+    # then watch, amber, red; smallest first). Everything is in the details file (details_path).
+    if details_path:
+        write_details(ev, details_path)
+    must = set()
+    for f in findings:
+        must.add((f["dimension"], f["segment"]))
+    sizes = ev.groupby("dimension")["segment"].nunique()
+    big_n = int(rp.get("big_level_segments", 300))
+    budget = float(rp.get("max_results_mb", 20)) * 1024 * 1024
+    vol_m = cfg["alerts"].get("volume_metric")
+    vol = {}
+    if vol_m:
+        vv = ev[ev["metric"] == vol_m]
+        vol = dict(zip(zip(vv["dimension"], vv["segment"]), vv["value"].fillna(0)))
+    rank_st = {"red": 0, "amber": 1, "watch": 2}
+    order = {}   # big level -> segment keys, most worth keeping first
+    keep_keys = set()
+    for dim, g in seg_stat.groupby("dimension", sort=False):
+        keys = list(zip(g["dimension"], g["segment"]))
+        if rp.get("keep_all_segments") or sizes.get(dim, 0) <= big_n:
+            keep_keys.update(keys)
+            continue
+        st = dict(zip(keys, g["status"]))
+        flagged = sorted([k for k in keys if st[k] in rank_st], key=lambda k: (rank_st[st[k]], -vol.get(k, 0)))
+        biggest = sorted([k for k in keys if st[k] not in rank_st], key=lambda k: -vol.get(k, 0))
+        order[dim] = flagged + biggest
+        cut_big = int(rp.get("keep_biggest", 100))
+        keep_keys.update(flagged + biggest[:cut_big])
+    keep_keys |= must
+
+    def _pick(keys):
+        km = pd.Series([k in keys for k in zip(ev["dimension"], ev["segment"])], index=ev.index)
+        sm = pd.Series([k in keys for k in zip(seg_stat["dimension"], seg_stat["segment"])], index=seg_stat.index)
+        tm = long["dimension"].isin(trend_dims)
+        tr = long[tm & pd.Series([k in keys for k in zip(long["dimension"], long["segment"])], index=long.index)]
+        return ev[km], seg_stat[sm], tr
+
+    def _series(tr_long, keys_flag):
+        out = {}
         sub = long[long["metric"].isin(keep_m)]
-        sub = sub[[k in flagged_keys for k in zip(sub["dimension"], sub["segment"])]]
+        sub = sub[[k in keys_flag for k in zip(sub["dimension"], sub["segment"])]]
         for (dim, seg, met), g in sub.groupby(["dimension", "segment", "metric"], sort=False):
             vals = [None] * len(weeks)
             for w, v in zip(g["WEEK"], g["value"]):
                 vals[week_ix[pd.Timestamp(w).strftime("%Y-%m-%d")]] = None if pd.isna(v) else float(f"{float(v):.6g}")
-            series.setdefault(f"{dim}\u0001{seg}", {})[met] = vals
+            out.setdefault(f"{dim}\u0001{seg}", {})[met] = vals
+        return out
+
+    def _build(keys):
+        ev_o, seg_o, tr = _pick(keys)
+        flag = {k for k in keys if k in set(zip(seg_stat.loc[seg_stat["status"].isin(["red", "amber"]), "dimension"],
+                                                 seg_stat.loc[seg_stat["status"].isin(["red", "amber"]), "segment"]))}
+        return ev_o, seg_o, _pack_trends(tr, weeks), _series(None, flag)
+
+    ev_out, seg_out, trends_pk, series = _build(keep_keys)
+    est = len(json.dumps(_pack_rows(ev_out, EVAL_FIELDS), default=str)) + len(json.dumps(trends_pk, default=str)) \
+        + len(json.dumps(series)) + 400_000
+    tries = 0
+    while est > budget and order and tries < 12:
+        tries += 1
+        shrink = est / budget
+        keep_keys = set(must)
+        for dim, g in seg_stat.groupby("dimension", sort=False):
+            if dim not in order:
+                keep_keys.update(zip(g["dimension"], g["segment"]))
+        kept_now = set(seg_out[["dimension", "segment"]].itertuples(index=False, name=None))
+        for dim, keys in order.items():
+            n_now = sum(1 for k in keys if k in kept_now)
+            n_new = _max(10, int(n_now / (shrink * 1.15)))
+            keep_keys.update(keys[:n_new])
+        ev_out, seg_out, trends_pk, series = _build(keep_keys)
+        est = len(json.dumps(_pack_rows(ev_out, EVAL_FIELDS), default=str)) + len(json.dumps(trends_pk, default=str)) \
+            + len(json.dumps(series)) + 400_000
+    left_out = []
+    seg_st = dict(zip(zip(seg_stat["dimension"], seg_stat["segment"]), seg_stat["status"]))
+    allseg = ev[["dimension", "segment"]].drop_duplicates()
+    for dim, g in allseg.groupby("dimension", sort=False):
+        miss = [k for k in zip(g["dimension"], g["segment"]) if k not in keep_keys]
+        if miss:
+            cnt = pd.Series([seg_st.get(k, "too small or no data") for k in miss]).value_counts()
+            left_out.append({"dimension": dim, "segments": len(miss), "by_status": {k: int(v) for k, v in cnt.items()}})
+    if left_out:
+        msg = "; ".join(f"{x['dimension']}: {x['segments']} segments ("
+                        + ", ".join(f"{v} {k}" for k, v in x["by_status"].items()) + ")" for x in left_out)
+        notes.append("Left out of the report to keep the file small, in the details file only: " + msg
+                     + ("" if details_path else " (run with details_path to get it)"))
+        clock.say("left out of the report: " + msg)
 
     results = {
         "engine_version": ENGINE_VERSION,
@@ -2325,8 +2441,9 @@ def _run(cfg, spark, out_path, history_path, df, sample_path, review, clock, cas
         "triggers": trig_names,
         "levers": {k: {kk: vv for kk, vv in v.items() if kk != "flag"} for k, v in lever_info.items()},
         "segment_status": _records(seg_out),
-        "evaluation": _records(ev_out),
-        "trends": _records(trends),
+        "evaluation": _records(ev_out[[c for c in EVAL_FIELDS if c in ev_out.columns]]),
+        "trends": trends_pk,
+        "left_out": left_out,
         "psi": _records(psi),
         "psi_matrix": psi_mx,
         "observed_weeks": {k: {"week": None if v["week"] is None else pd.Timestamp(v["week"]).strftime("%Y-%m-%d"),
@@ -2342,7 +2459,13 @@ def _run(cfg, spark, out_path, history_path, df, sample_path, review, clock, cas
     results = json.loads(json.dumps(results, default=str))
     if out_path:
         with open(out_path, "w", encoding="utf-8") as fh:
-            json.dump(results, fh, ensure_ascii=False, indent=1)
+            # the file is compact (format 2): rows as columns + arrays, numbers rounded; run() returns plain rows
+            ev_cols = [c for c in EVAL_FIELDS if c in ev_out.columns]
+            packed = dict(results, evaluation={"columns": ev_cols, "rows": [[_sig(r.get(c)) for c in ev_cols] for r in results["evaluation"]]},
+                          format=2)
+            json.dump(packed, fh, ensure_ascii=False, separators=(",", ":"))
+        mb = os.path.getsize(out_path) / 1024 / 1024
+        clock.say(f"results file {mb:.1f} MB")
     if history_path and not review:
         with open(history_path, "w", encoding="utf-8") as fh:
             json.dump(new_history, fh, ensure_ascii=False, indent=1)
@@ -2361,9 +2484,12 @@ if __name__ == "__main__":
     ap.add_argument("--week", default=None, help="any date in a past week to review that week")
     ap.add_argument("--no-estimate", action="store_true", help="skip the trial run that estimates the time")
     ap.add_argument("--estimate-only", action="store_true", help="only estimate how long a run takes")
+    ap.add_argument("--details", default=None, help="CSV with every segment x metric (not for the page)")
+    ap.add_argument("--cases", default=None, help="restricted case rows per incident, for the page's CSV export")
     args = ap.parse_args()
     r = run(args.config, out_path=args.results, history_path=args.history, report_week=args.week,
-            estimate_first=not args.no_estimate, estimate_only=args.estimate_only)
+            estimate_first=not args.no_estimate, estimate_only=args.estimate_only,
+            details_path=args.details, cases_path=args.cases)
     if args.estimate_only:
         print(f"Estimated run time: {_fmt_secs(r['seconds'])}")
         sys.exit(0)

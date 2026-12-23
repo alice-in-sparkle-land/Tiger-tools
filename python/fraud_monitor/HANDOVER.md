@@ -27,6 +27,17 @@ The requirements doc (purpose, each step's inputs, what it does and produces, co
 
 ## Change log
 
+### 2026-12-23: results file bounded by the config (500+ MB files)
+
+- **Asked:** "the result json could take 500+ MB and unable to import to the html. I think we need to have a systematic view on this". Measured: metric results (one row per segment × metric) and weekly trends (one row per segment × metric × week) were 82% of the file and grow with shops / staff; the rest is capped by the config. Proposed: big levels keep red/amber/watch + 100 biggest, a details CSV for everything, trends as series, compact format, a size guard (20 MB), page reads the new format; green shop/staff segments only in the details file → "Agree".
+- **Built:**
+  - Engine write step: selection per level (`report.big_level_segments` 300, `report.keep_biggest` 100, `report.max_results_mb` 20; finding segments always kept; `keep_all_segments` still honoured but the guard applies), shrink loop when over budget, `left_out` with counts by status (incl. "too small or no data"), note in `config_summary.skipped`. Trends and the per-segment weekly series only for kept segments.
+  - Format 2: `_pack_rows` (evaluation as columns + rows), `_pack_trends` (weeks once, one series per segment × metric), `_sig` rounding to 6 digits, no indent, prints the file size. `run()` still returns evaluation as rows; `results["trends"]` is now the series form.
+  - `write_details()` + `run(details_path=…)`, CLI `--details` and `--cases`. run_example writes `example_details.csv` (ignored by git).
+  - Page: `unpackResults()` turns format 2 back into rows (old files unchanged); refuses files over 300 MB with a clear message; "Not in this file…" line above the appendix search; section 13 "Results file size" settings.
+  - Test: compact format, Product x Shop trimmed with big_level_segments 5 / keep_biggest 2, red S006 kept, details CSV has kept + left-out segments.
+  - Stress check (not in the repo): 422k rows, 5,004 shops, 11,912 staff, shop trends on: old engine killed for memory; new engine 1.5 MB in ~80 s; with max_results_mb 0.5 it trimmed to 0.5 MB keeping all red/amber.
+
 ### 2026-12-22: same FPD mechanism for FPD30, FPD60 and future FPDs
 
 - **Asked:** "Can we have the same mechanism for FPD 30, FPD 60, and as well as the other FPD in the future?" I explained it is already per metric and proposed an "Add an FPD rate" button plus switching the example → "Yeah. Ok. Please".

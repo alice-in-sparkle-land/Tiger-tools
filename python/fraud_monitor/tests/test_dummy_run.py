@@ -67,7 +67,12 @@ for m in c["metrics"]:
 c["investigation"]["max_segments"] = 20
 import tempfile
 cases_file = os.path.join(tempfile.mkdtemp(), "cases_RESTRICTED.json")
-pooled = ns["run"](c, spark, out_path=None, history_path=None, cases_path=cases_file)
+# also: a big segment level is trimmed (here anything over 5 shops), red / amber and incident segments stay
+c["report"]["big_level_segments"] = 5
+c["report"]["keep_biggest"] = 2
+res_file = os.path.join(os.path.dirname(cases_file), "results.json")
+det_file = os.path.join(os.path.dirname(cases_file), "details.csv")
+pooled = ns["run"](c, spark, out_path=res_file, history_path=None, cases_path=cases_file, details_path=det_file)
 s006 = [e for e in pooled["evaluation"] if e["metric"] == "fpd30_rate" and e["segment"] == "PRODUCT=CD | SHOP_ID=S006"][0]
 assert s006["status"] == "red" and s006["as_of"].count("to") == 1, s006
 cen = [f for f in pooled["findings"] if f["segment"] == "PRODUCT=CD | REGION=Central"][0]
@@ -83,6 +88,18 @@ assert not any("REGION" in x["REASON"] or "CHANNEL" in x["REASON"] for x in cd),
 inc_cd = [i for i in pooled["incidents"] if i["key"] == "PRODUCT=CD"][0]
 assert inc_cd["case_rows"]["rows"] == len(cd) <= 500
 print("case export: OK")
+
+# results file size: compact format, trimmed big level, everything in the details file
+fj = _json.load(open(res_file))
+assert fj["format"] == 2 and set(fj["evaluation"]) == {"columns", "rows"} and set(fj["trends"]) == {"weeks", "series"}
+shop_lo = [x for x in fj["left_out"] if x["dimension"] == "Product x Shop"]
+assert shop_lo and shop_lo[0]["segments"] > 0, fj["left_out"]
+kept_shops = {e["segment"] for e in pooled["evaluation"] if e["dimension"] == "Product x Shop"}
+assert "PRODUCT=CD | SHOP_ID=S006" in kept_shops, "red segments are never trimmed"
+import pandas as _pd
+det = _pd.read_csv(det_file, low_memory=False)
+assert det[det["dimension"] == "Product x Shop"]["segment"].nunique() == len(kept_shops) + shop_lo[0]["segments"]
+print("results size: OK (compact file, big level trimmed, details file complete)")
 
 old = ns["run"]("example_config.json", spark, report_week="2026-12-02")
 assert old["report_week"] == "2026-11-30" and old["review_mode"], old["report_week"]
