@@ -25,12 +25,44 @@ ns = {}
 exec("from pyspark.sql.functions import *", ns)
 exec(open("fraud_engine.py", encoding="utf-8").read(), ns)
 
+import json
+_json0 = json.load(open("example_config.json", encoding="utf-8"))
 r = ns["run"]("example_config.json", spark)
 causes = {i["key"]: i["cause"] for i in r["incidents"]}
 assert r["report_week"] == "2026-12-07", r["report_week"]
 assert causes.get("PRODUCT=CD") == "Likely fraud attack", causes
 assert causes.get("PRODUCT=CL") == "Likely underwriting change", causes
 assert any(c["segment"] == "PRODUCT=RL" and c["change_week"] == "2026-11-16" for c in r["change_log"]), r["change_log"]
+# a change dated after the affected applications is not their cause: RL's FPD0 rises from 12 Oct
+# (applications up to 8 Nov), its limit was relaxed on 16 Nov
+inc = {i["key"]: i for i in r["incidents"]}
+rl = inc["PRODUCT=RL"]
+assert rl["cause"].startswith("Unclear: the rise started before"), rl["cause"]
+assert rl["timing"]["from"] == "2026-10-12" and {c["week"] for c in rl["timing"]["later_changes"]} == {"2026-11-16"}, rl["timing"]
+assert rl["evidence"]["too_late"] and not rl["evidence"]["strategy"] and not rl["evidence"]["terms_moved"], rl["evidence"]
+# ranked by the amount at risk above a usual week; the ring's shop holds most of it
+extra = [i["exposure_extra"] for i in r["incidents"]]
+assert extra == sorted(extra, reverse=True) and "expected_loss" not in rl, extra
+cd = inc["PRODUCT=CD"]
+assert cd["exposure_extra"] == cd["exposure"] - cd["exposure_base"] > 0
+shop = [d for d in cd["drill"] if d["column"] == "SHOP_ID"][0]["top"][0]
+s017 = [e for e in r["evaluation"] if e["segment"] == "PRODUCT=CD | SHOP_ID=S017" and e["metric"] == "exposure_at_risk"][0]
+assert shop["value"] == "S017" and shop["exposure"] == s017["value"] and abs(shop["exposure_base"] - s017["baseline"]) < 1, shop
+# proof: linked applications, counted here straight from the dummy file
+import pandas as _pd
+raw = _pd.read_csv("dummy_applications.csv", low_memory=False)
+cc = _json0["columns"]
+wk = raw[(raw[cc["PRODUCT"]] == "CD") & (raw[cc["APP_DATE"]] >= "2026-12-07")]
+size = lambda c: wk.groupby(cc[c])[cc["APP_ID"]].transform("count").reindex(wk.index).fillna(0)
+lk = wk[(size("PHONE") >= 3) | (size("DEVICE_ID") >= 3)]
+sent = lk[lk[cc["INV_SENT"]] == 1]
+bad = sent[(sent[cc["INV_SUSPICIOUS"]] == 1) | (sent[cc["INV_CONFIRMED"]] == 1)]
+assert (cd["linked"]["applications"], cd["linked"]["sent"], cd["linked"]["fraud"]) == (len(lk), len(sent), len(bad)), (cd["linked"], len(lk), len(sent), len(bad))
+assert {(x["value"], x["applications"]) for x in cd["linked"]["entities"]} == {("S017", len(lk)), ("E0170", len(lk))}, cd["linked"]
+# actions split by product: only CD has shops
+blk = r["actions"][0]
+assert set(blk["summary_by_segment"]) == {"PRODUCT=CD"} and blk["summary_by_segment"]["PRODUCT=CD"] == blk["summary"], blk
+print("cause timing, amount at risk, linked applications, actions by product: OK")
 model_steps = [(c["segment"], c["metric"], c["change_week"]) for c in r["change_log"] if c.get("dimension") == "Product x Model"]
 assert model_steps == [("PRODUCT=CD | PRODUCT_MODEL=iPhone 18 Pro Max Burgundy", "approval_rate", "2026-11-23")], model_steps
 assert not any("nan" in p["segment"] for p in r["psi"]), "no segment for rows without a model"
@@ -82,11 +114,18 @@ print("pooled FPD30: OK (shop S006 red over 4 weeks, drill-down on the same week
 # case export: the ring's applications with their reasons, in a separate file; counts on the incident
 cases = _json.load(open(cases_file))
 cd = cases["incidents"]["PRODUCT=CD"]
-assert cases["kind"] == "fraud_monitor_cases" and cases["columns"][:3] == ["INCIDENT", "REASON", "APP_ID"]
+assert cases["kind"] == "fraud_monitor_cases" and cases["columns"][:4] == ["INCIDENT", "PRIORITY", "REASON", "APP_ID"]
 assert sum(1 for x in cd if x["SHOP_ID"] == "S017") >= 50 and all(x["REASON"] for x in cd)
 assert not any("REGION" in x["REASON"] or "CHANNEL" in x["REASON"] for x in cd), "only shops, staff, shared ids, triggers"
 inc_cd = [i for i in pooled["incidents"] if i["key"] == "PRODUCT=CD"][0]
 assert inc_cd["case_rows"]["rows"] == len(cd) <= 500
+# priority: 1 linked and not investigated, 2 trigger only, 3 same shop / employee only, Done = investigated
+for x in cd:
+    want = ("Done" if x["INV_SENT"] or x["INV_SUSPICIOUS"] or x["INV_CONFIRMED"] else
+            "1" if "shared by" in x["REASON"] else "2" if "trigger" in x["REASON"] else "3")
+    assert x["PRIORITY"] == want, x
+assert [x["PRIORITY"] for x in cd] == sorted(x["PRIORITY"] for x in cd), "priority order"
+assert sum(inc_cd["case_rows"]["priority"].values()) == inc_cd["case_rows"]["total"]
 print("case export: OK")
 
 # results file size: compact format, trimmed big level, everything in the details file

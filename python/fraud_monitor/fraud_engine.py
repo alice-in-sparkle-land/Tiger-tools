@@ -53,7 +53,7 @@ from pyspark.sql import functions as F
 # A notebook may have run `from pyspark.sql.functions import *`, which replaces these built-ins.
 _sum, _max, _min, _abs, _round = _bi.sum, _bi.max, _bi.min, _bi.abs, _bi.round
 
-ENGINE_VERSION = "1.0"
+ENGINE_VERSION = "1.1"
 
 BASE_AGGS = {"count", "count_distinct", "sum", "mean", "min", "max", "median"}
 DERIVED_AGGS = {"ratio", "diff"}
@@ -318,6 +318,12 @@ def check_config(cfg: dict) -> tuple[dict, list[str], list[str]]:
     if iv.get("fraud_flag_column") and not ok(iv["fraud_flag_column"]):
         notes.append(f"Investigation: fraud signal column '{iv['fraud_flag_column']}' not declared, so clusters show no fraud rate.")
         iv["fraud_flag_column"] = ""
+    # which applications already went to investigators: INV_SENT unless the config names another column
+    if iv.get("sent_column") and not ok(iv["sent_column"]):
+        notes.append(f"Investigation: sent-to-investigators column '{iv['sent_column']}' not declared, so cases cannot be marked as already investigated.")
+        iv["sent_column"] = ""
+    elif not iv.get("sent_column"):
+        iv["sent_column"] = "INV_SENT" if "INV_SENT" in declared else ""
     drop = [x for x in iv.get("fraud_signal_metrics", []) or [] if not is_metric(x)]
     if drop:
         notes.append("Investigation: fraud signal metrics " + ", ".join(drop) + " are off and are skipped.")
@@ -347,10 +353,10 @@ def check_config(cfg: dict) -> tuple[dict, list[str], list[str]]:
     cfg["actions"] = acts
 
     ic = cfg.setdefault("incidents", {})
-    for k, label in (("exposure_metric", "exposure counts as 0"), ("likelihood_metric", "likelihood counts as 1")):
-        if ic.get(k) and not is_metric(ic[k]):
-            notes.append(f"Incidents: {k.replace('_', ' ')} '{ic[k]}' is off, so {label} in the ranking.")
-            ic[k] = ""
+    ic.pop("likelihood_metric", None)   # older configs: fed the expected loss, which is gone
+    if ic.get("exposure_metric") and not is_metric(ic["exposure_metric"]):
+        notes.append(f"Incidents: exposure metric '{ic['exposure_metric']}' is off, so incidents show no amount at risk and are not ranked by it.")
+        ic["exposure_metric"] = ""
     rp = cfg.setdefault("report", {})
     for k in ("headline_metrics", "capacity_metrics"):
         drop = [x for x in rp.get(k, []) or [] if not is_metric(x)]
@@ -1484,7 +1490,9 @@ def investigate(df: DataFrame, cfg: dict, metrics: list[dict], ev: pd.DataFrame,
         drv = mdef.get(lead, {}) if lead else {}
         attr = drv.get("numerator") if drv.get("agg") == "ratio" else drv.get("id")
         seg_cols = list(_seg_dict(seg).keys())
-        needed = _metric_closure([attr, drv.get("id")], mdef)
+        # the amount at risk per shop / employee..., only when the drill-down is on the report week like the incident's own amount
+        exp_m = cfg.get("incidents", {}).get("exposure_metric") if base_w is None else None
+        needed = _metric_closure([attr, drv.get("id"), exp_m], mdef)
         for dc in drill_cols:
             if dc in seg_cols:
                 continue
@@ -1503,6 +1511,10 @@ def investigate(df: DataFrame, cfg: dict, metrics: list[dict], ev: pd.DataFrame,
                     with np.errstate(divide="ignore", invalid="ignore"):
                         cs[drv["id"]] = cs[drv["numerator"]] / cs[drv["denominator"]].where(cs[drv["denominator"]] > 0)
                 cur, base = cs, bs
+            exp_b = None
+            if exp_m and exp_m in pdf:
+                past = pdf[pdf["WEEK"] < rw]
+                exp_b = past.groupby(dc)[exp_m].sum() / _max(past["WEEK"].nunique(), 1)
             keys = set(cur.index) | set(base.index)
             rows = []
             for k in keys:
@@ -1514,6 +1526,9 @@ def investigate(df: DataFrame, cfg: dict, metrics: list[dict], ev: pd.DataFrame,
                 if drv.get("agg") == "ratio" and drv["id"] in cur:
                     rv = cur[drv["id"]].get(k)
                     row["driver_value"] = _num(rv)
+                if exp_b is not None:
+                    row["exposure"] = _num(cur[exp_m].get(k, 0)) or 0.0
+                    row["exposure_base"] = _num(exp_b.get(k, 0)) or 0.0
                 rows.append(row)
             rows.sort(key=lambda x: x["delta"], reverse=True)
             top = rows[:top_n]
@@ -1530,8 +1545,8 @@ def investigate(df: DataFrame, cfg: dict, metrics: list[dict], ev: pd.DataFrame,
             for t in top:
                 t["share_of_increase"] = _max(t["delta"], 0) / total
             f["drill"].append({"column": dc, "attributed_metric": attr, "top": top})
-        # clusters of shared identifiers in the report week
-        cur_df = sdf.where(F.col("WEEK") == F.lit(rw.date()))
+        # clusters of shared identifiers, in the weeks the segment was judged on (usually the report week)
+        cur_df = sdf_d.where(F.col("WEEK").isin([w.date() for w in cur_w]))
         fraud_col = inv.get("fraud_flag_column")
         for cc in inv.get("cluster_columns", []) or []:
             minc = int(inv.get("cluster_min_count", 3))
@@ -1544,6 +1559,7 @@ def investigate(df: DataFrame, cfg: dict, metrics: list[dict], ev: pd.DataFrame,
             res = {k: _num(v) for k, v in res.items()}
             res["column"] = cc
             f["clusters"].append(res)
+        f["linked"] = _linked(cur_df, inv)
         # triggers: hits this week vs baseline average
         if trig_names:
             tcols = [_trig_col(n) for n in trig_names]
@@ -1559,6 +1575,43 @@ def investigate(df: DataFrame, cfg: dict, metrics: list[dict], ev: pd.DataFrame,
         findings.append(f)
     window.unpersist()
     return findings
+
+
+def _is_true(c: str):
+    """1 / true / yes in any type (a 0/1 column with blanks often arrives as 1.0)."""
+    return F.coalesce(F.lower(F.trim(F.col(c).cast("string"))).isin("1", "1.0", "true", "y", "yes"), F.lit(False))
+
+
+def _linked(cur_df: DataFrame, inv: dict) -> dict | None:
+    """Applications sharing a phone, device... with cluster_min_count or more others: how many, how many
+    already went to investigators, how many of those were suspicious or confirmed, and the shop / employee
+    (merge_on columns) most of them went through."""
+    ccs = [c for c in inv.get("cluster_columns", []) or [] if c in cur_df.columns]
+    if not ccs:
+        return None
+    minc = int(inv.get("cluster_min_count", 3))
+    d, hit = cur_df, F.lit(False)
+    for cc in ccs:
+        d = d.withColumn(f"__l_{cc}", F.when(F.col(cc).isNotNull(), F.count(F.lit(1)).over(Window.partitionBy(cc))))
+        hit = hit | F.coalesce(F.col(f"__l_{cc}") >= minc, F.lit(False))
+    sent_c, fr_c = inv.get("sent_column"), inv.get("fraud_flag_column")
+    sent = _is_true(sent_c) if sent_c else F.lit(False)
+    fraud = _is_true(fr_c) if fr_c else F.lit(False)
+    ents = [c for c in inv.get("merge_on", []) or [] if c in cur_df.columns]
+    aggs = [F.count(F.lit(1)).alias("n"), F.sum(F.when(sent, 1).otherwise(0)).alias("sent"),
+            F.sum(F.when(sent & fraud, 1).otherwise(0)).alias("fraud")]
+    g = d.where(hit).groupBy(*[F.col(c).cast("string").alias(c) for c in ents]).agg(*aggs).toPandas()
+    n = int(g["n"].sum()) if len(g) else 0
+    out = {"columns": ccs, "applications": n, "sent": None, "fraud": None, "entities": []}
+    if sent_c:
+        out["sent"] = int(g["sent"].sum()) if n else 0
+        if fr_c:
+            out["fraud"] = int(g["fraud"].sum()) if n else 0
+    for c in ents if n else []:
+        t = g.dropna(subset=[c]).groupby(c)["n"].sum().sort_values(ascending=False)
+        if len(t):
+            out["entities"].append({"column": c, "value": str(t.index[0]), "applications": int(t.iloc[0])})
+    return out
 
 
 def _metric_closure(ids, mdef: dict) -> list:
@@ -1610,6 +1663,13 @@ DEFAULT_EXPORT_COLUMNS = ["APP_ID", "APP_DATE", "PRODUCT", "SHOP_ID", "EMPLOYEE_
                           "SCORE", "DECISION", "LOAN_AMOUNT", "INV_SENT", "INV_SUSPICIOUS", "INV_CONFIRMED"]
 
 
+def _or(conds):
+    e = F.lit(False)
+    for c in conds:
+        e = e | c
+    return e
+
+
 def write_cases(df: DataFrame, cfg: dict, incidents: list[dict], report_week, trig_names: list[str], path: str) -> dict:
     """Restricted output for investigators: the application rows behind each incident, each with
     the reasons it is included. Written to its own file (never the results file); the page loads
@@ -1619,7 +1679,10 @@ def write_cases(df: DataFrame, cfg: dict, incidents: list[dict], report_week, tr
       (export.entity_columns, default investigation.merge_on: shops, staff; not regions or channels),
     - a shared identifier (cluster_columns) used by >= cluster_min_count applications,
     - a trigger whose hits went up by at least half and by 3 or more.
-    Capped at export.max_rows per incident (default 500), most reasons first."""
+    PRIORITY says what to look at first: 1 = shares a phone, device... and not investigated yet;
+    2 = trigger only, not investigated yet; 3 = same shop or employee only; Done = already sent to
+    investigators (or already has a result).
+    Capped at export.max_rows per incident (default 500), in priority order, most reasons first."""
     ex = cfg.get("export", {}) or {}
     inv = cfg.get("investigation", {}) or {}
     cap = int(ex.get("max_rows", 500))
@@ -1633,43 +1696,49 @@ def write_cases(df: DataFrame, cfg: dict, incidents: list[dict], report_week, tr
             a0, a1 = inc["drill_weeks"].split(" vs ")[0].split(" to ")
             weeks = list(pd.date_range(pd.Timestamp(a0), pd.Timestamp(a1) - pd.Timedelta(days=6), freq="7D"))
         base = df.where(F.col("WEEK").isin([w.date() for w in weeks])).where(_seg_filter(inc["key"]))
-        reasons = []
+        reasons = []        # (condition, text, kind)
         ent_cols = set(ex.get("entity_columns") or inv.get("merge_on") or [])
         for d in inc.get("drill") or []:
             if len(d.get("top") or []) <= 1 or d["column"] not in ent_cols:
                 continue
             for t in [t for t in d["top"] if t["delta"] > 0 and t.get("share_of_increase", 0) >= 0.3][:2]:
-                reasons.append((F.col(d["column"]).cast("string") == F.lit(str(t["value"])), f"{d['column']} {t['value']}"))
+                reasons.append((F.col(d["column"]).cast("string") == F.lit(str(t["value"])), f"{d['column']} {t['value']}", "entity"))
         minc = int(inv.get("cluster_min_count", 3))
         for cc in inv.get("cluster_columns", []) or []:
             if cc not in df.columns:
                 continue
             nn = f"__n_{cc}"
             base = base.withColumn(nn, F.when(F.col(cc).isNotNull(), F.count(F.lit(1)).over(Window.partitionBy(cc))))
-            reasons.append((F.col(nn) >= minc, F.concat(F.lit(f"{cc} shared by "), F.col(nn).cast("string"), F.lit(" apps"))))
+            reasons.append((F.col(nn) >= minc, F.concat(F.lit(f"{cc} shared by "), F.col(nn).cast("string"), F.lit(" apps")), "linked"))
         hot = {t["trigger"] for t in (inc.get("triggers") or [])
                if t.get("delta", 0) >= 3 and t.get("current", 0) >= 1.5 * t.get("baseline_avg", 0)}
         for n, c in trg_cols:
             if n in hot:
-                reasons.append((F.col(c) == 1, f"trigger {n}"))
+                reasons.append((F.col(c) == 1, f"trigger {n}", "trigger"))
         if not reasons:
             counts[inc["key"]] = {"rows": 0, "total": 0}
             continue
-        parts = [F.when(cond, lab if not isinstance(lab, str) else F.lit(lab)) for cond, lab in reasons]
-        nr = _sum((F.when(cond, 1).otherwise(0) for cond, _ in reasons), F.lit(0))
-        sel = base.withColumn("__reason", F.concat_ws("; ", *parts)).withColumn("__nr", nr).where(F.col("__nr") > 0)
+        parts = [F.when(cond, lab if not isinstance(lab, str) else F.lit(lab)) for cond, lab, _ in reasons]
+        nr = _sum((F.when(cond, 1).otherwise(0) for cond, _, _ in reasons), F.lit(0))
+        any_of = lambda kind: _or([F.coalesce(cond, F.lit(False)) for cond, _, k in reasons if k == kind])
+        done = _or([_is_true(c) for c in (inv.get("sent_column"), inv.get("fraud_flag_column")) if c and c in df.columns])
+        prio = (F.when(done, "Done").when(any_of("linked"), "1").when(any_of("trigger"), "2").otherwise("3"))
+        sel = (base.withColumn("__reason", F.concat_ws("; ", *parts)).withColumn("__nr", nr)
+               .where(F.col("__nr") > 0).withColumn("__prio", prio))
         fired = [F.when(F.col(c) == 1, F.lit(n)) for n, c in trg_cols]
         extra = [F.concat_ws(",", *fired).alias("TRIGGERS_FIRED")] if fired else []
-        total = sel.count()
-        rows = (sel.orderBy(F.col("__nr").desc(), *[F.col(c) for c in cols_alias[:1]])
-                .select(F.col("__reason").alias("REASON"), *[_export_col(sel, c) for c in cols_alias], *extra)
+        by_prio = {r["__prio"]: int(r["count"]) for r in sel.groupBy("__prio").count().collect()}
+        total = _sum(by_prio.values())
+        # "1" < "2" < "3" < "Done", so rows already investigated are the first to fall off the cap
+        rows = (sel.orderBy(F.col("__prio"), F.col("__nr").desc(), *[F.col(c) for c in cols_alias[:1]])
+                .select(F.col("__prio").alias("PRIORITY"), F.col("__reason").alias("REASON"), *[_export_col(sel, c) for c in cols_alias], *extra)
                 .limit(cap).toPandas())
         rows = rows.astype(object).where(rows.notna(), None)
         out[inc["key"]] = rows.to_dict(orient="records")
-        counts[inc["key"]] = {"rows": len(rows), "total": int(total)}
+        counts[inc["key"]] = {"rows": len(rows), "total": int(total), "priority": by_prio}
     with open(path, "w", encoding="utf-8") as fh:
         json.dump({"kind": "fraud_monitor_cases", "report_week": rw.strftime("%Y-%m-%d"),
-                   "columns": ["INCIDENT", "REASON"] + cols_alias + (["TRIGGERS_FIRED"] if trg_cols else []),
+                   "columns": ["INCIDENT", "PRIORITY", "REASON"] + cols_alias + (["TRIGGERS_FIRED"] if trg_cols else []),
                    "incidents": out}, fh, ensure_ascii=False, default=str)
     return counts
 
@@ -1678,31 +1747,57 @@ def write_cases(df: DataFrame, cfg: dict, incidents: list[dict], report_week, tr
 # Classification
 # --------------------------------------------------------------------------
 
-def classify(findings: list[dict], ev: pd.DataFrame, psi: pd.DataFrame, clog: pd.DataFrame, cfg: dict, report_week) -> None:
+def classify(findings: list[dict], ev: pd.DataFrame, psi: pd.DataFrame, clog: pd.DataFrame, cfg: dict, report_week,
+             metrics: list | None = None) -> None:
     s = cfg.get("strategy", {})
     inv = cfg.get("investigation", {})
     fraud_metrics = set(inv.get("fraud_signal_metrics", []) or [])
     nb = int(cfg["time"].get("baseline_weeks", 4))
     lag = int(s.get("default_lag_weeks", 6))
-    recent = pd.Timestamp(report_week) - pd.Timedelta(weeks=nb + lag)
+    rw = pd.Timestamp(report_week)
+    recent = rw - pd.Timedelta(weeks=nb + lag)
+    psi_from = rw - pd.Timedelta(weeks=nb)     # a score mix shift against the baseline weeks happened after they began
+    mlab = {m["id"]: m.get("label") or m["id"] for m in (metrics or [])}
     for f in findings:
         sd = _seg_dict(f["segment"])
+        # A cause cannot come after its effect. FPD0 / FPD30... are judged on older applications than
+        # the report week, so a change dated after the last of those weeks cannot explain them.
+        ends, view = [], None
+        for met in f["drivers"]:
+            e = ev[(ev["dimension"] == f["dimension"]) & (ev["segment"] == f["segment"]) & (ev["metric"] == met)].iloc[0]
+            dw = e.get("drill_win")
+            if not (isinstance(dw, str) and dw):
+                ends.append(rw)
+                continue
+            w0, w1 = [pd.Timestamp(x) for x in dw.split(",")[:2]]
+            ends.append(w1)
+            run_ = isinstance(e.get("reasons"), list) and any("weeks in a row" in x for x in e["reasons"]) and isinstance(e.get("trend_from"), str)
+            if view is None or w1 > view["to"]:
+                view = {"metric": met, "from": pd.Timestamp(e["trend_from"]) if run_ else w0, "to": w1, "in_a_row": bool(run_),
+                        "up": not (e["change_abs"] < 0)}
+        last = _max(ends) if ends else rw
+
         # strategy evidence: PSI or a step on a parent segment (same product etc.)
         def parent_match(seg):
             d = _seg_dict(seg)
             return all(sd.get(k) == v for k, v in d.items())
-        strat = []
+        strat, weak, late, view_late = [], [], [], []
         if not psi.empty:
             p = psi[psi["segment"].apply(parent_match) & (psi["level"] != "stable")]
-            strat += [f"PSI {r.population} {r.psi:.2f} ({r.level}) on {r.segment}" for r in p.itertuples()]
-        weak = []
+            (strat if psi_from <= last else late).extend(f"PSI {r.population} {r.psi:.2f} ({r.level}) on {r.segment}" for r in p.itertuples())
         if not clog.empty:
             c = clog[clog["segment"].apply(parent_match)]
             c = c[pd.to_datetime(c["change_week"]) >= recent]
             for r in c.itertuples():
                 line = f"{r.metric} stepped {r.change_pct:+.0%} in week of {r.change_week} on {r.segment}"
-                # a lever moving alone can be fraudsters choosing the easiest terms: weak evidence
-                (weak if str(r.metric).startswith("lever_") else strat).append(line)
+                wk = pd.Timestamp(r.change_week)
+                if view and wk > view["to"]:
+                    view_late.append({"label": mlab.get(r.metric, r.metric), "week": r.change_week})
+                if wk > last:
+                    late.append(line)
+                else:
+                    # a lever moving alone can be fraudsters choosing the easiest terms: weak evidence
+                    (weak if str(r.metric).startswith("lever_") else strat).append(line)
         fraud = []
         e = ev[(ev["segment"] == f["segment"]) & (ev["metric"].isin(fraud_metrics)) & (ev["status"].isin(["red", "amber"]))]
         fraud += [f"{r.metric} {r.status} ({_pct(r.change_pct)} vs baseline)" for r in e.itertuples()]
@@ -1717,10 +1812,16 @@ def classify(findings: list[dict], ev: pd.DataFrame, psi: pd.DataFrame, clog: pd
             cause = "Likely fraud attack"
         elif weak:
             cause = "Possible underwriting change (product terms moved)"
+        elif late:
+            cause = f"Unclear: the {'rise' if view is None or view['up'] else 'drop'} started before any change we found"
         else:
             cause = "Unclear"
         f["cause"] = cause
-        f["evidence"] = {"strategy": strat[:6], "fraud": fraud[:6], "terms_moved": weak[:6]}
+        f["evidence"] = {"strategy": strat[:6], "fraud": fraud[:6], "terms_moved": weak[:6], "too_late": late[:6]}
+        if view and view_late:
+            f["timing"] = {"metric": view["metric"], "label": mlab.get(view["metric"], view["metric"]), "up": view["up"],
+                           "in_a_row": view["in_a_row"], "from": view["from"].strftime("%Y-%m-%d"),
+                           "to": view["to"].strftime("%Y-%m-%d"), "later_changes": view_late[:6]}
 
 
 def _pct(x):
@@ -1733,6 +1834,38 @@ def _pct(x):
 # --------------------------------------------------------------------------
 # Actions: did blocks and sanctions work?
 # --------------------------------------------------------------------------
+
+def _action_before_after(pdf: pd.DataFrame, ent: str, tcol, m: dict, vol, need: list) -> tuple[list, list]:
+    """(one row per action, summary per action type) from metrics already grouped by entity, date and period."""
+    met = m["id"]
+    idx = [ent, "__adate"] + ([tcol] if tcol else [])
+    piv = pdf.pivot_table(index=idx, columns="__period", values=[x["id"] for x in need], aggfunc="first")
+    ents = []
+    for key, row in piv.iterrows():
+        key = key if isinstance(key, tuple) else (key,)
+        e = {"entity": str(key[0]), "action_date": str(key[1]), "type": str(key[2]) if tcol else None,
+             "before": _num(row.get((met, "before"))), "after": _num(row.get((met, "after")))}
+        if vol:
+            e["volume_before"] = _num(row.get((vol["id"], "before")))
+            e["volume_after"] = _num(row.get((vol["id"], "after")))
+        dirn = m.get("alert", "up")
+        if e["before"] is not None and e["after"] is not None:
+            if e["after"] == e["before"]:
+                e["improved"] = None
+            else:
+                better = e["after"] < e["before"] if dirn in ("up", "both") else e["after"] > e["before"]
+                e["improved"] = bool(better)
+        ents.append(e)
+    summ = []
+    df_e = pd.DataFrame(ents)
+    if not df_e.empty:
+        grp = df_e.groupby("type", dropna=False) if tcol else [("all", df_e)]
+        for t, g in grp:
+            summ.append({"type": str(t), "actions": int(len(g)),
+                         "avg_before": _num(g["before"].mean()), "avg_after": _num(g["after"].mean()),
+                         "improved_share": _num(g["improved"].dropna().astype(float).mean()) if "improved" in g and g["improved"].notna().any() else None})
+    return ents, summ
+
 
 def evaluate_actions(df: DataFrame, cfg: dict, metrics: list[dict], report_week) -> list[dict]:
     out = []
@@ -1761,32 +1894,16 @@ def evaluate_actions(df: DataFrame, cfg: dict, metrics: list[dict], report_week)
             out.append({"name": a.get("name", ent), "entities": [], "summary": []})
             continue
         _add_derived_metrics(pdf, need)
-        idx = [ent, "__adate"] + ([tcol] if tcol else [])
-        piv = pdf.pivot_table(index=idx, columns="__period", values=[x["id"] for x in need], aggfunc="first")
-        ents = []
-        for key, row in piv.iterrows():
-            key = key if isinstance(key, tuple) else (key,)
-            e = {"entity": str(key[0]), "action_date": str(key[1]), "type": str(key[2]) if tcol else None,
-                 "before": _num(row.get((met, "before"))), "after": _num(row.get((met, "after")))}
-            if vol:
-                e["volume_before"] = _num(row.get((vol["id"], "before")))
-                e["volume_after"] = _num(row.get((vol["id"], "after")))
-            dirn = m.get("alert", "up")
-            if e["before"] is not None and e["after"] is not None:
-                if e["after"] == e["before"]:
-                    e["improved"] = None
-                else:
-                    better = e["after"] < e["before"] if dirn in ("up", "both") else e["after"] > e["before"]
-                    e["improved"] = bool(better)
-            ents.append(e)
-        summ = []
-        df_e = pd.DataFrame(ents)
-        if not df_e.empty:
-            grp = df_e.groupby("type", dropna=False) if tcol else [("all", df_e)]
-            for t, g in grp:
-                summ.append({"type": str(t), "actions": int(len(g)),
-                             "avg_before": _num(g["before"].mean()), "avg_after": _num(g["after"].mean()),
-                             "improved_share": _num(g["improved"].dropna().astype(float).mean()) if "improved" in g and g["improved"].notna().any() else None})
+        ents, summ = _action_before_after(pdf, ent, tcol, m, vol, need)
+        # the same per product, for the page's product picker (needs its own aggregation: medians don't add up)
+        pcols = [c for c in cfg["dimensions"][0].get("columns", []) if c not in gcols]
+        by_seg = {}
+        if pcols:
+            pp = d.groupBy(*(gcols + pcols)).agg(*[_base_agg_expr(x).alias(x["id"]) for x in base]).toPandas().dropna(subset=pcols)
+            if not pp.empty:
+                _add_derived_metrics(pp, need)
+                for sg, g in pp.groupby(_labels(pp, pcols)):
+                    by_seg[str(sg)] = _action_before_after(g, ent, tcol, m, vol, need)[1]
         # displacement: volume at neighbours of the blocked entity
         disp = []
         nc = a.get("neighbor_column")
@@ -1815,7 +1932,7 @@ def evaluate_actions(df: DataFrame, cfg: dict, metrics: list[dict], report_week)
                                  "change_pct": _num((af - b) / b) if b else None})
                 disp.sort(key=lambda x: (x["change_pct"] or 0), reverse=True)
         out.append({"name": a.get("name", ent), "entity_column": ent, "metric": met, "window_weeks": win,
-                    "summary": summ, "entities": sorted(ents, key=lambda x: x["action_date"], reverse=True)[:50],
+                    "summary": summ, "summary_by_segment": by_seg, "entities": sorted(ents, key=lambda x: x["action_date"], reverse=True)[:50],
                     "displacement": disp[:20]})
     return out
 
@@ -1827,7 +1944,6 @@ def evaluate_actions(df: DataFrame, cfg: dict, metrics: list[dict], report_week)
 def build_incidents(findings: list[dict], ev: pd.DataFrame, cfg: dict, report_week, history: dict | None) -> list[dict]:
     ic = cfg.get("incidents", {})
     exp_m = ic.get("exposure_metric")
-    lik_m = ic.get("likelihood_metric")
     vol_m = cfg["alerts"].get("volume_metric")
 
     def mval(seg, met, col="value"):
@@ -1867,23 +1983,24 @@ def build_incidents(findings: list[dict], ev: pd.DataFrame, cfg: dict, report_we
     for g in groups:
         g.sort(key=lambda x: len(_seg_dict(x["segment"])))
         lead = g[0]
+        # the amount at risk, and how much of it is above a usual week (the ranking)
         exposure = mval(lead["segment"], exp_m) or 0.0
-        lik = mval(lead["segment"], lik_m)
-        lik = lik if lik is not None else 1.0
+        exposure_base = mval(lead["segment"], exp_m, "baseline") or 0.0
         vol_now, vol_base = mval(lead["segment"], vol_m), mval(lead["segment"], vol_m, "baseline")
         growth = (vol_now / vol_base - 1) if vol_now and vol_base else 0.0
-        el = exposure * lik * (1 + _max(growth, 0))
         key = lead["segment"]
         incs.append({"key": key, "segments": [x["segment"] for x in g], "status_flag": lead["status"],
                      "cause": lead.get("cause"), "evidence": lead.get("evidence"),
                      "moves": lead["moves"], "drill": lead["drill"], "drill_weeks": lead.get("drill_weeks"), "clusters": lead["clusters"],
-                     "triggers": lead["triggers"], "exposure": exposure, "likelihood": lik,
-                     "growth": growth, "expected_loss": el,
+                     "triggers": lead["triggers"], "linked": lead.get("linked"), "timing": lead.get("timing"),
+                     "entity_columns": list(cfg.get("investigation", {}).get("merge_on", []) or []),
+                     "exposure": exposure, "exposure_base": exposure_base, "exposure_extra": exposure - exposure_base,
+                     "growth": growth,
                      "entities": sorted(f"{c}={v}" for x in g for c, v in x["_entities"])})
     for f in findings:
         f.pop("_entities", None)
         f.pop("_drill_top", None)
-    incs.sort(key=lambda x: x["expected_loss"], reverse=True)
+    incs.sort(key=lambda x: x["exposure_extra"], reverse=True)
     # status against history
     rw = pd.Timestamp(report_week).strftime("%Y-%m-%d")
     contained_w = int(ic.get("contained_weeks", 2))
@@ -2299,7 +2416,7 @@ def _run(cfg, spark, out_path, history_path, df, sample_path, review, clock, cas
 
     clock.start("investigate")
     findings = investigate(data, cfg, metrics, ev, seg_stat, report_week, trig_names)
-    classify(findings, ev, psi, clog, cfg, report_week)
+    classify(findings, ev, psi, clog, cfg, report_week, metrics)
     clock.extra["investigated"] = len(findings)
     clock.done(f"investigated {len(findings)} flagged segments")
 

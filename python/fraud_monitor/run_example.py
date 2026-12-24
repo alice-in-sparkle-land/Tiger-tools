@@ -14,7 +14,7 @@ for s in res["segment_status"]:
         print(s["dimension"], "|", s["segment"], "|", s["status"], s["drivers"])
 print("--- incidents")
 for i in res["incidents"]:
-    print(round(i["expected_loss"]), i["key"], i["cause"], i["segments"][:4])
+    print(round(i["exposure_extra"]), i["key"], i["cause"], i["segments"][:4])
 print("--- change log"); [print(c) for c in res["change_log"]]
 print("--- psi"); [print(p) for p in res["psi"]]
 for a in res["actions"]: print(a["name"], a["summary"], a.get("displacement", [])[:2])

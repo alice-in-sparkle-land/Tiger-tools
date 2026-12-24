@@ -621,7 +621,6 @@
   ],
   "incidents": {
     "exposure_metric": "exposure_at_risk",
-    "likelihood_metric": "fpd0_rate",
     "contained_weeks": 2,
     "close_weeks": 6
   },

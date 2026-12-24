@@ -58,6 +58,12 @@ assert causes.get("PRODUCT=CD") == "Likely fraud attack", causes
 assert causes.get("PRODUCT=CL") == "Likely underwriting change", causes
 assert [a["name"] for a in r["actions"]] == ["Shop blocks"], [a["name"] for a in r["actions"]]
 assert not r["actions"][0]["displacement"], "neighbour check should be off without DISTRICT"
+assert clean["investigation"]["sent_column"] == "INV_SENT"
+assert all(i["exposure_extra"] == 0 for i in r["incidents"]), "no OUTSTANDING: no amount at risk, the run still works"
+no_sent = json.loads(json.dumps(cfg)); del no_sent["columns"]["INV_SENT"]; no_sent["investigation"]["sent_column"] = "INV_SENT"
+no_sent["incidents"]["likelihood_metric"] = "fpd0_rate"                     # older config
+c0, e0, n0 = check(no_sent)
+assert c0["investigation"]["sent_column"] == "" and any("sent-to-investigators" in n for n in n0) and "likelihood_metric" not in c0["incidents"]
 assert r["config_summary"]["skipped"], "notes should be kept in the results"
 print("1. exported config runs with no manual deletes, ring and underwriting change found: OK")
 

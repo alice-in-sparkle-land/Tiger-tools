@@ -27,6 +27,21 @@ The requirements doc (purpose, each step's inputs, what it does and produces, co
 
 ## Change log
 
+### 2026-12-24: read as a product's fraud analyst (cause timing, clearer cards, export priority, product picker)
+
+- **Asked:** "I want you to be an fraud analyst that in charge of one product. Tell me do you find it useful and why". The answer listed five weak points on the dummy report. Then: "Okay, so what you would like to change in the exact output, and the answer that you can answer based on that." A before / after of each card line was shown.
+- **Questions / answers:** "Build all of it? (recommended yes: cause timing, CD card, export priority, product picker)" and "Can I remove 'Expected loss' and show 'above usual' instead? (recommended yes)" → "Recommend yes".
+- **Found:**
+  - RL was labelled "Likely underwriting change" for a step on 16 Nov, but its FPD0 is judged on applications up to 8 Nov and rose from 12 Oct. `classify` only checked that a change was recent, not that it came first.
+  - Expected loss multiplied loans already flagged as at risk by the product's average FPD0 rate (from weeks before the attack), so it was far too low, and it set the ranking.
+- **Built:**
+  - Engine 1.1. `classify`: a step (or PSI shift) dated after the last judged week of every driver goes to `evidence.too_late`; cause "Unclear: the rise / drop started before any change we found"; `incident.timing`.
+  - Engine: `_linked()` (linked applications, sent, suspicious or confirmed, main shop / employee); clusters are now counted in the weeks the incident was judged on, not always the report week; `exposure`, `exposure_base`, `exposure_extra` and the same per drill-down value; ranking by `exposure_extra`. Removed: `expected_loss`, `likelihood`, config `incidents.likelihood_metric` (ignored in older configs). New config `investigation.sent_column` (default INV_SENT).
+  - Engine: `write_cases` adds `PRIORITY` (1, 2, 3, Done), orders by it, and gives counts in `case_rows.priority`; `evaluate_actions` adds `summary_by_segment`.
+  - Page: card lines At risk, Timing, Where (shop › employee, district, region), Proof, Next; product picker (`productView` filters a copy of the results, `FULL` keeps the whole file); older results files still open.
+  - Tests: timing, amounts, linked counts checked against the raw dummy file, priorities, split by product; new `html/fraud-monitor/tests/test_page.py`.
+- **Not changed:** a change dated inside the judged weeks still counts as a possible cause (it can explain part of the move). No loss forecast: that needs a loss rate from past confirmed fraud cases.
+
 ### 2026-12-23: results file bounded by the config (500+ MB files)
 
 - **Asked:** "the result json could take 500+ MB and unable to import to the html. I think we need to have a systematic view on this". Measured: metric results (one row per segment × metric) and weekly trends (one row per segment × metric × week) were 82% of the file and grow with shops / staff; the rest is capped by the config. Proposed: big levels keep red/amber/watch + 100 biggest, a details CSV for everything, trends as series, compact format, a size guard (20 MB), page reads the new format; green shop/staff segments only in the details file → "Agree".
